@@ -1,0 +1,97 @@
+// Orbit wire protocol, v1.
+//
+// Transport: QUIC (quinn) with mutual TLS; each certificate is self-signed with the
+// device's ed25519 key, so the peer's DeviceId is the base64url public key.
+//
+// Every call opens one bidirectional QUIC stream. The client writes exactly one
+// length-prefixed `Request` frame and finishes its send side. The server writes one
+// or more length-prefixed `Response` frames (streaming calls like TailLogs, WatchMetrics
+// and Subscribe write many) and finishes. Frame = u32 big-endian length + protobuf bytes.
+//
+// Typed messages cover the hot paths (status, logs, metrics, config sync). Intent
+// payloads are JSON because intents are described by JSON Schema. `Rpc` carries
+// higher-level JSON methods (assistant, tasks, approvals, audit, enrollment...).
+//
+// The Rust definitions in src/lib.rs are the source of truth (prost derive, no protoc).
+syntax = "proto3";
+package orbit.v1;
+
+message Request {
+  oneof kind {
+    Ping ping = 1;
+    ListServices list_services = 2;
+    ServiceAction service_action = 3;
+    TailLogs tail_logs = 4;
+    WatchMetrics watch_metrics = 5;
+    ListIntents list_intents = 6;
+    InvokeIntent invoke_intent = 7;
+    Subscribe subscribe = 8;
+    ConfigPull config_pull = 9;
+    ConfigPush config_push = 10;
+    Rpc rpc = 11;
+  }
+}
+
+message Response {
+  oneof kind {
+    Pong pong = 1;
+    ServiceList service_list = 2;
+    ActionResult action_result = 3;
+    LogLine log_line = 4;
+    MetricsSample metrics = 5;
+    IntentList intent_list = 6;
+    IntentResult intent_result = 7;
+    EventMsg event = 8;
+    ConfigChanges config_changes = 9;
+    ConfigAck config_ack = 10;
+    RpcResult rpc_result = 11;
+    Error error = 15;
+  }
+}
+
+message Ping {}
+message Pong { string node_name = 1; string device_id = 2; string version = 3; bool anchor = 4; repeated string addrs = 5; string os = 6; string arch = 7; }
+
+message ListServices {}
+message ServiceStatus {
+  string name = 1; string node = 2; string runtime = 3;
+  string state = 4;          // running | stopped | starting | failed | unknown
+  string desired = 5;        // running | stopped
+  string detail = 6; double cpu_pct = 7; uint64 mem_bytes = 8;
+  int64 since_unix = 9; string health = 10; string web_ui = 11; string adapter = 12;
+}
+message ServiceList { repeated ServiceStatus services = 1; }
+
+message ServiceAction { string service = 1; string action = 2; } // start | stop | restart | update
+message ActionResult { bool ok = 1; string message = 2; }
+
+message TailLogs { string service = 1; uint32 lines = 2; bool follow = 3; }
+message LogLine { string service = 1; int64 ts_unix_ms = 2; string stream = 3; string line = 4; }
+
+message WatchMetrics { uint32 interval_ms = 1; bool once = 2; }
+message ServiceMetrics { string name = 1; double cpu_pct = 2; uint64 mem_bytes = 3; uint64 net_rx_bps = 4; uint64 net_tx_bps = 5; }
+message MetricsSample {
+  string node = 1; int64 ts_unix_ms = 2; double cpu_pct = 3; uint64 mem_used = 4; uint64 mem_total = 5;
+  double load1 = 6; uint64 disk_used = 7; uint64 disk_total = 8; uint64 net_rx_bps = 9; uint64 net_tx_bps = 10;
+  uint64 uptime_secs = 11; repeated ServiceMetrics services = 12;
+}
+
+message ListIntents {}
+message IntentList { string defs_json = 1; string events_json = 2; } // JSON arrays of IntentDef / EventDef
+
+message InvokeIntent { string name = 1; string input_json = 2; string caller_json = 3; string approval_id = 4; }
+message IntentResult { string output_json = 1; }
+
+message Subscribe { repeated string patterns = 1; } // glob on event name: "paperless.*", "*"
+message EventMsg { string event_json = 1; }
+
+message SignedChange { bytes hash = 1; bytes change = 2; string author = 3; bytes signature = 4; }
+message ConfigPull { repeated bytes known_hashes = 1; }
+message ConfigChanges { repeated SignedChange changes = 1; }
+message ConfigPush { repeated SignedChange changes = 1; }
+message ConfigAck { uint32 accepted = 1; uint32 rejected = 2; string message = 3; }
+
+message Rpc { string method = 1; string params_json = 2; }
+message RpcResult { string result_json = 1; }
+
+message Error { string code = 1; string message = 2; string data_json = 3; }

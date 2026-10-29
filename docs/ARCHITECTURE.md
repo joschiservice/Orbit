@@ -1,0 +1,146 @@
+# Orbit architecture (v1)
+
+This document is the contract between crates and the Apple client. Types referenced
+here live in `crates/orbit-core` (Rust) and `crates/orbit-proto` (wire).
+
+## Processes
+
+```
+ iPhone app ─┐                        ┌─ Mac node: orbit-agent ── LM Studio (llm.chat, lmstudio.*)
+ Mac app ────┼── QUIC/mTLS over ──────┤
+ orbit CLI ──┘   Tailscale mesh       └─ VPS anchor: orbit-agent ── paperless-ngx (paperless.*)
+                                                     ├─ web adapter (web.fetch)
+                                                     ├─ assistant + scheduler (standing tasks)
+                                                     └─ APNs push
+```
+
+* Every node runs `orbit-agent` (one static Rust binary, `crates/orbit-agent`).
+* `orbit` CLI (`crates/orbit-cli`) and the Apple app (Swift, via `crates/orbit-ffi` UniFFI)
+  are clients. The CLI on a node uses that node's `ORBIT_HOME` and device key.
+* The app is its own enrolled `client` device with its own key and a local replica
+  of the config log (offline edits, synced on reconnect).
+
+## Crates and ownership
+
+| Crate | Responsibility |
+|---|---|
+| `orbit-proto` | Protobuf messages (prost derive), framing. Source of truth for the wire. |
+| `orbit-core` | Shared types (`OrbitConfig`, `ServiceSpec`, `IntentDef`, `TaskSpec`...), identity, traits. |
+| `orbit-store` | SQLite per node; `Store::migrate(namespace, ...)`, `KvStore`. |
+| `orbit-net` | QUIC (quinn) server + client, mTLS with ed25519 device certs, `OrbitClient` API. |
+| `orbit-services` | Service control: Docker (bollard), compose, launchd, systemd, command; metrics (sysinfo); logs. |
+| `orbit-config` | Replicated config log: Automerge + ed25519 signed changes, enrollment, conflicts. Implements `ConfigStore`. |
+| `orbit-adapters` | `paperless`, `lmstudio` (also serves `llm.chat`), `web` adapters. Implements `AdapterFactory`. |
+| `orbit-assistant` | Assistant (one-off requests), task compiler, scheduler, condition eval, approvals, grants, audit. Implements `PermissionGate`, `RpcHandler`. |
+| `orbit-push` | APNs HTTP/2 client with ES256 JWT. Implements `Notifier`. |
+| `orbit-agent` | Composition: net server, intent router (`IntentInvoker`), reconcile loop, built-in intents, peer mesh, event fan-out. |
+| `orbit-cli` | `orbit` binary: init/join/enroll, nodes, services, logs, intents, ask, tasks, approvals, mcp. |
+| `orbit-ffi` | UniFFI bindings for Swift (`OrbitCore.xcframework`). |
+
+## Files
+
+`ORBIT_HOME` (default `~/.orbit`, see `orbit_core::paths`): `device.key`, `owner.key`
+(owner's primary device only), `agent.toml` (`AgentSettings`), `secrets.toml`,
+`config/` (config log), `orbit.db`.
+
+## Wire protocol
+
+QUIC with ALPN `orbit/1`. Both sides present a self-signed X.509 cert whose key is the
+device's ed25519 key; the peer's `DeviceId` = base64url(pubkey). The server accepts
+enrolled devices (`OrbitConfig::is_enrolled`) and, for unenrolled peers, only
+`Ping` and `Rpc{method:"enroll.join"}`.
+
+One bidirectional stream per call: client writes one `Request` frame and finishes;
+server writes 1..n `Response` frames and finishes. Errors are `Response::Error{code,message,data_json}`
+with `code` = `ErrorCode` snake_case.
+
+| Request | Response(s) |
+|---|---|
+| `Ping` | `Pong` |
+| `ListServices` | `ServiceList` (services pinned to this node) |
+| `ServiceAction{service, action}` | `ActionResult` (also records `desired` in config) |
+| `TailLogs{service, lines, follow}` | stream of `LogLine` |
+| `WatchMetrics{interval_ms, once}` | stream of `MetricsSample` |
+| `ListIntents` | `IntentList` (this node's intents/events as JSON) |
+| `InvokeIntent{name, input_json, caller_json, approval_id}` | `IntentResult{output_json}` |
+| `Subscribe{patterns}` | stream of `EventMsg` |
+| `ConfigPull{known_hashes}` | `ConfigChanges` |
+| `ConfigPush{changes}` | `ConfigAck` |
+| `Rpc{method, params_json}` | `RpcResult{result_json}` |
+
+## Rpc methods (JSON)
+
+Served by every node unless marked *(anchor)*. Clients send anchor methods to the
+node with `anchor = true` in config.
+
+| Method | Params → Result |
+|---|---|
+| `node.info` | `{}` → `{name, device_id, anchor, addrs, os, arch, version, uptime_secs}` |
+| `glances.list` | `{}` → `[Glance]` (this node's adapters) |
+| `search` | `{query, limit}` → `[SearchHit]` (this node's adapters + services + intents) |
+| `config.get` | `{}` → `OrbitConfig` |
+| `config.edit` | `ConfigEdit` → `{}` (signed by the serving node's device key) |
+| `config.conflicts` | `{}` → `[Conflict]` |
+| `config.resolve` | `{path, value}` → `{}` (writes the chosen value, clearing the conflict) |
+| `config.history` | `{limit}` → `[ChangeInfo]` |
+| `enroll.create_token` | `{name, kind}` → `{token, expires_ms, owner_key}` (node holding `owner.key` only) |
+| `enroll.join` | `{token, name, kind, addrs, os}` → `{owner_key, device_id}` (allowed for unenrolled peers) |
+| `enroll.revoke` | `{device_id}` → `{}` (owner node only) |
+| `push.register` | `{token, env}` → `{}` (stores token on the calling client device in config) |
+| `assistant.ask` *(anchor)* | `{text, conversation_id?}` → `Conversation` (returns immediately, status `thinking`) |
+| `assistant.get` *(anchor)* | `{id}` → `Conversation` |
+| `assistant.list` *(anchor)* | `{limit}` → `[Conversation]` |
+| `approvals.list` *(anchor)* | `{state?}` → `[Approval]` |
+| `approvals.decide` *(anchor)* | `{id, approve, remember}` → `Approval` (`remember` adds a `Grant` for write) |
+| `tasks.list` *(anchor)* | `{}` → `[TaskSpec]` (from config) |
+| `tasks.arm` / `tasks.pause` / `tasks.resume` / `tasks.delete` *(anchor)* | `{id}` → `TaskSpec` / `{}` |
+| `tasks.update` *(anchor)* | `TaskSpec` → `TaskSpec` |
+| `tasks.runs` *(anchor)* | `{id, limit}` → `[TaskRun]` |
+| `audit.list` *(anchor)* | `{limit, before_id?}` → `[AuditEntry]` |
+| `models.status` | `{}` → `{quick:{available,node,model}, work:{...}}` |
+
+Events (subscribe with globs): `orbit.service.state_changed`, `orbit.node.online`,
+`orbit.node.offline`, `paperless.document_added`, `assistant.updated`
+(`{conversation_id, status}`), `approvals.created`, `tasks.run` (`TaskRun`), `config.changed`.
+
+## Intents
+
+Built-in (agent): `orbit.services.list` (read), `orbit.service.start|stop|restart|update`
+(write, `{service}`), `orbit.logs.tail` (read, `{service, lines}`), `orbit.metrics.node`
+(read), `orbit.notify` (read-level so tasks can always notify; `Notification`).
+
+Adapters:
+
+* `paperless.search {query, limit}` → `{count, documents:[{id,title,created,correspondent,tags,snippet,url}]}` (read)
+* `paperless.get_document {id, max_chars}` → `{id,title,content,url,created,correspondent,tags}` (read)
+* `paperless.upload {filename, content_base64, title?, tags?}` → `{task_id}` (write)
+* `paperless.tag_document {id, tags}` (write), `paperless.list_tags` (read), `paperless.delete_document {id}` (destructive)
+* event `paperless.document_added {id,title,url,created,correspondent,tags,content_excerpt}`
+* `lmstudio.status`, `lmstudio.list_models` (read), `lmstudio.load_model|unload_model {model}` (write)
+* `llm.chat` (internal, read): `ChatRequest` → `ChatResponse`; `llm.status` (internal) → `{quick:{loaded,model}, work:{...}}`
+* `web.fetch {url, selector?}` → `{url,status,title,text,region_text,hash,fetched_ms,cached}` (read; ≤1 fetch per URL / 15 min, robots.txt respected; serves cache inside the window)
+
+Intent routing: `IntentInvoker::invoke` resolves the intent name to the node(s) that
+list it (cached `ListIntents` from each online peer, refreshed on connect and every 60 s),
+prefers the local node, then any online node. `llm.chat` with a tier routes to an online
+node whose `llm.status` reports that tier available; none online → `ErrorCode::Unavailable`
+(fuzzy checks then wait and the task shows "waiting for model").
+
+## Permissions
+
+See `PermissionGate` in `orbit-core/src/traits.rs`. Enforced on the entry node.
+
+## Config log
+
+Automerge document whose JSON layout is `OrbitConfig`. Every change is signed by its
+author device; a change is accepted when the signature verifies and the author is an
+enrolled (non-revoked) device, or it is the owner-signed genesis/enrollment.
+Every node and client holds a full copy; sync is `ConfigPull`/`ConfigPush` set
+reconciliation by change hash. Concurrent writes to the same key surface as `Conflict`s.
+
+## Standing tasks
+
+`TaskSpec` (trigger/check/fuzzy/action/end) lives in config (`tasks.<id>`), so the app
+can edit or pause offline. The anchor's scheduler runs armed tasks deterministically;
+run history is anchor-local SQLite. Draft tasks are shown in plain words
+(`explanation`) and armed by the user.

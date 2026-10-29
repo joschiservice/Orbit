@@ -1,0 +1,9 @@
+/target
+**/*.rs.bk
+.DS_Store
+/apple/build
+/apple/**/xcuserdata
+/apple/*.xcodeproj
+/apple/Generated
+/apple/OrbitCore.xcframework
+.env
