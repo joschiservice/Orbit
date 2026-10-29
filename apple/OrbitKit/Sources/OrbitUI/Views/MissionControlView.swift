@@ -122,6 +122,9 @@ public struct MissionControlView: View {
             Button { model.selection = nil; fitRequest += 1 } label: { Label("Fit All", systemImage: "scope") }
                 .keyboardShortcut("0", modifiers: .command)
             Button { showList = true } label: { Label("List", systemImage: "list.bullet") }
+            #if os(iOS)
+            Button { model.enterAmbient() } label: { Label("Ambient Mode", systemImage: "photo.tv") }
+            #endif
         }
     }
 }

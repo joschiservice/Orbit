@@ -135,6 +135,7 @@ struct MockWorld: Sendable {
         seedTasksAndApprovals(now: now)
         seedLogs(now: now)
         seedConversation(now: now)
+        seedAmbient(now: now)
     }
 
     // MARK: seeding

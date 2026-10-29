@@ -80,6 +80,9 @@ public final class AppModel {
     public var isEnrolled: Bool
     public var banner: Banner?
     public var loaded = false
+    /// Ambient mode (fullscreen dashboard) is showing.
+    public var ambientPresented = false
+    @ObservationIgnored public private(set) var ambient: AmbientModel!
     public var notificationsEnabled: Bool {
         didSet { AppGroup.defaults.set(notificationsEnabled, forKey: "notificationsEnabled") }
     }
@@ -100,6 +103,7 @@ public final class AppModel {
         self.api = api
         self.isEnrolled = api.isEnrolled
         self.notificationsEnabled = AppGroup.defaults.object(forKey: "notificationsEnabled") as? Bool ?? true
+        self.ambient = AmbientModel(app: self)
     }
 
     public convenience init() {

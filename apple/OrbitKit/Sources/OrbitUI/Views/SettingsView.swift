@@ -39,6 +39,8 @@ public struct SettingsView: View {
                     Section("Join your Orbit") { EnrollmentForm() }
                 }
 
+                AmbientSettingsSection()
+
                 if !model.conflicts.isEmpty {
                     Section {
                         ForEach(model.conflicts) { ConflictRow(conflict: $0) }
@@ -343,5 +345,43 @@ enum QRCode {
         guard let out = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)),
               let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
         return Image(decorative: cg, scale: 1)
+    }
+}
+
+/// Settings → Ambient mode.
+struct AmbientSettingsSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var settings = model.ambient.settings
+        Section {
+            Picker("Layout", selection: $settings.layout) {
+                ForEach(AmbientLayout.allCases) { Text($0.title).tag($0) }
+            }
+            Toggle("Dim at night", isOn: $settings.nightDimming)
+            if settings.nightDimming {
+                Picker("From", selection: $settings.nightStartHour) {
+                    ForEach(0..<24, id: \.self) { Text(Self.hour($0)).tag($0) }
+                }
+                Picker("Until", selection: $settings.nightEndHour) {
+                    ForEach(0..<24, id: \.self) { Text(Self.hour($0)).tag($0) }
+                }
+            }
+            #if os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                Toggle("Start when charging and idle", isOn: $settings.autoStartWhenCharging)
+            }
+            #endif
+            Button { model.enterAmbient() } label: { Label("Enter Ambient Mode", systemImage: "photo.tv") }
+        } header: {
+            Text("Ambient mode")
+        } footer: {
+            Text("A calm fullscreen screen with a NASA photo, the time and one thing from your assistant at a time. Press L or swipe up to switch layouts, Esc to leave.")
+        }
+    }
+
+    static func hour(_ h: Int) -> String {
+        var c = DateComponents(); c.hour = h; c.minute = 0
+        return Calendar.current.date(from: c)?.formatted(date: .omitted, time: .shortened) ?? "\(h):00"
     }
 }

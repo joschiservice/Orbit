@@ -297,6 +297,10 @@ public final class MockBackend: OrbitBackend {
             let id = p["id"].stringValue ?? "", limit = p["limit"].intValue ?? 20
             return try mutate { w in try JSONValue(encoding: Array((w.runs[id] ?? []).sorted { $0.tsMs > $1.tsMs }.prefix(limit))) }
 
+        // ambient mode (anchor Rpc)
+        case "ambient.feed":
+            return try mutate { try JSONValue(encoding: $0.ambientFeed()) }
+
         case "audit.list":
             let limit = p["limit"].intValue ?? 100
             let before = p["before_id"].doubleValue.map { Int64($0) }
@@ -435,6 +439,8 @@ public final class MockBackend: OrbitBackend {
                 w.emit("lmstudio.model_changed", node: "luma", ["model": .string(key), "loaded": .bool(load)])
             }
             return ["ok": true, "model": .string(key), "loaded": .bool(load)]
+        case let n where n.hasPrefix("nasa."):
+            return try mutate { try $0.nasa(n, input) }
         case "web.fetch":
             let url = input["url"].stringValue ?? ""
             return ["url": .string(url), "status": 200, "title": "Status", "text": "All systems operational.",
