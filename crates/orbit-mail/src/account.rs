@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn ids() {
         assert_eq!(id_from_email("Jane.Doe@gmail.com"), "jane-doe-gmail");
-        assert_eq!(id_from_email("joschua.hass.sh@gmail.com"), "joschua-hass-sh-gmail");
+        assert_eq!(id_from_email("jane.doe.home@gmail.com"), "jane-doe-home-gmail");
         assert!(valid_id(&id_from_email("a+b@x.y")));
         assert!(!valid_id("A"));
     }
