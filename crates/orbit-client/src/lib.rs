@@ -14,7 +14,6 @@
 //!
 //! Pure client: depends on orbit-core/proto/net/config only (builds for iOS).
 
-mod compat;
 mod peers;
 mod replica;
 pub mod router;
@@ -31,7 +30,6 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
-pub use replica::ReplicaKind;
 
 /// Interval of the background config sync.
 pub const SYNC_INTERVAL: Duration = Duration::from_secs(15);
@@ -142,8 +140,7 @@ impl Client {
         }
         let changes = conn.config_pull(vec![]).await?;
         let dir = self.inner.data_dir.join("config");
-        let kind = ReplicaKind::detect(&changes);
-        let log = replica::create_joining(kind, &dir, &self.inner.key, &t.owner_key).map_err(OrbitError::from)?;
+        let log = replica::create_joining(&dir, &self.inner.key, &t.owner_key).map_err(OrbitError::from)?;
         let rep = log.merge(changes)?;
         conn.close();
         if !log.snapshot().is_enrolled(&self.device_id()) {

@@ -127,7 +127,7 @@ impl PeerSet {
 
     pub fn all(&self) -> Vec<Arc<NodePeer>> {
         let mut v: Vec<_> = self.peers.lock().unwrap().values().cloned().collect();
-        v.sort_by(|a, b| (!a.is_anchor(), a.name()).cmp(&(!b.is_anchor(), b.name())));
+        v.sort_by_key(|a| (!a.is_anchor(), a.name()));
         v
     }
 

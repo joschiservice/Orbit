@@ -52,3 +52,7 @@ url = "2"
 [profile.release]
 lto = "thin"
 strip = true
+
+# Stripping build scripts/proc-macros breaks cross-target (iOS) builds.
+[profile.release.build-override]
+strip = false
