@@ -9,6 +9,7 @@ here live in `crates/orbit-core` (Rust) and `crates/orbit-proto` (wire).
  iPhone app ─┐                        ┌─ Mac node: orbit-agent ── LM Studio (llm.chat, lmstudio.*)
  Mac app ────┼── QUIC/mTLS over ──────┤
  orbit CLI ──┘   Tailscale mesh       └─ VPS anchor: orbit-agent ── paperless-ngx (paperless.*)
+                                                     ├─ orbit-mail (separate process) ── IMAP (Gmail, …)
                                                      ├─ web adapter (web.fetch)
                                                      ├─ assistant + scheduler (standing tasks)
                                                      └─ APNs push
@@ -30,7 +31,8 @@ here live in `crates/orbit-core` (Rust) and `crates/orbit-proto` (wire).
 | `orbit-net` | QUIC (quinn) server + client, mTLS with ed25519 device certs, `OrbitClient` API. |
 | `orbit-services` | Service control: Docker (bollard), compose, launchd, systemd, command; metrics (sysinfo); logs. |
 | `orbit-config` | Replicated config log: Automerge + ed25519 signed changes, enrollment, conflicts. Implements `ConfigStore`. |
-| `orbit-adapters` | `paperless`, `lmstudio` (also serves `llm.chat`), `web`, `nasa` adapters. Implements `AdapterFactory`. |
+| `orbit-adapters` | `paperless`, `lmstudio` (also serves `llm.chat`), `web`, `nasa`, `mail` adapters. Implements `AdapterFactory`. |
+| `orbit-mail` | The mail service (lib + `orbit-mail` binary, its own process): IMAP sync, Tantivy index, SQLite state, zstd blob archive, local HTTP API. See "Mail". |
 | `orbit-assistant` | Assistant (one-off requests), task compiler, scheduler, condition eval, approvals, grants, audit. Implements `PermissionGate`, `RpcHandler`. |
 | `orbit-push` | APNs HTTP/2 client with ES256 JWT. Implements `Notifier`. |
 | `orbit-agent` | Composition: net server, intent router (`IntentInvoker`), reconcile loop, built-in intents, peer mesh, event fan-out. |
@@ -41,7 +43,8 @@ here live in `crates/orbit-core` (Rust) and `crates/orbit-proto` (wire).
 
 `ORBIT_HOME` (default `~/.orbit`, see `orbit_core::paths`): `device.key`, `owner.key`
 (owner's primary device only), `agent.toml` (`AgentSettings`), `secrets.toml`,
-`config/` (config log), `orbit.db`, `cache/` (adapter file caches, `AdapterContext::cache_dir`).
+`config/` (config log), `orbit.db`, `cache/` (adapter file caches, `AdapterContext::cache_dir`),
+`mail/` (orbit-mail data: `state.db`, `index/`, `blobs/`; see "Mail").
 
 ## Wire protocol
 
@@ -100,6 +103,8 @@ node with `anchor = true` in config.
 | `models.status` | `{}` → `{quick:{available,node,model}, work:{...}}` |
 | `push.set_key` | `{pem, secret?}` → `{secret, node}` (stores the APNs `.p8` in this node's `secrets.toml`; sent to the anchor by `orbit push configure`) |
 | `nasa.set_key` | `{key, secret?}` → `{secret, node}` (stores an api.nasa.gov key, default secret `nasa_api_key`, in this node's `secrets.toml`; sent to the anchor by `orbit nasa key`, which also sets the adapter's `api_key_secret`) |
+| `mail.setup` | `{bin?, listen?, print?}` → `{runtime, bin, unit_path, unit, token_secret, token_created, logs, node}`: installs and starts orbit-mail on the serving node (launchd `dev.orbit.mail` / systemd `orbit-mail.service`) and generates `mail_api_token` in its `secrets.toml`; `print` only renders the unit. Sent by `orbit mail setup`, which then registers service and adapter `mail` |
+| `mail.set_secrets` | `{secrets?: {name: value}, remove?: [name]}` → `{node, secrets, removed}`: writes/removes `mail_*` secrets (never `mail_api_token`) in the serving node's `secrets.toml`. Sent by `orbit mail account add/rm` to the mail node |
 | `notifications.list` *(anchor)* | `{limit, since_ms?}` → `[{id, ts_ms, title, body, url, task_id}]` newest first (see "Ambient mode") |
 | `ambient.feed` *(anchor)* | `{}` → `AmbientFeed` (see "Ambient mode") |
 
@@ -118,7 +123,7 @@ the caller is not another node and this node is not the anchor. The `assistant.*
 are registered on the anchor only, so clients (CLI, app) can send them to any node.
 
 Events (subscribe with globs): `orbit.service.state_changed`, `orbit.node.online`,
-`orbit.node.offline`, `paperless.document_added`, `assistant.updated`
+`orbit.node.offline`, `paperless.document_added`, `mail.received`, `assistant.updated`
 (`{conversation_id, status}`), `approvals.created`, `tasks.run` (`TaskRun`), `config.changed`.
 
 Event relay: the anchor subscribes to every online peer with patterns `["@own", "*"]` and
@@ -144,6 +149,8 @@ Adapters:
 * `lmstudio.status`, `lmstudio.list_models` (read), `lmstudio.load_model|unload_model {model}` (write)
 * `llm.chat` (internal, read): `ChatRequest` → `ChatResponse`; `llm.status` (internal) → `{quick:{available,model,loaded}, work:{...}}`
 * `web.fetch {url, selector?}` → `{url,status,title,text,region_text,hash,fetched_ms,cached}` (read; ≤1 fetch per URL / 15 min, robots.txt respected; serves cache inside the window)
+
+* `mail.search`, `mail.get`, `mail.thread`, `mail.accounts` (read), `mail.sync`, `mail.to_paperless` (write), event `mail.received` (see "Mail")
 
 Intent routing: `IntentInvoker::invoke` resolves the intent name to the node(s) that
 list it (cached `ListIntents` from each online peer, refreshed on connect and every 60 s),
@@ -339,3 +346,162 @@ Implementation notes (`orbit-agent/src/ambient.rs`):
 * Each source runs concurrently with a 250 ms budget and degrades to empty.
 * Notification history: the anchor's notifier is wrapped so every notification it sends
   is stored in SQLite (namespace `notifications`) for 30 days.
+
+## Mail
+
+### Process model
+
+```
+ orbit CLI / app / assistant ── intents ──► orbit-agent (mail adapter) ── HTTP 127.0.0.1:7480 ──► orbit-mail ── IMAP ──► Gmail / any IMAP
+                                                ▲  PUT /v1/accounts (with secrets)                │
+                                                └──────────── SSE /v1/events ◄────────────────────┘
+```
+
+* `orbit-mail` (`crates/orbit-mail`) is a first-party service in its own process, so a
+  large initial sync never affects the agent's control plane. `orbit mail setup` installs
+  it as a systemd unit / launchd job and registers it as the Orbit service `mail`
+  (Runtime `systemd`/`launchd`, `web_ui` empty, adapter `mail`), so start/stop/restart/
+  update/logs work like any service. It runs on the anchor (VPS) by default; any node works.
+* The `mail` adapter (`orbit-adapters/src/mail.rs`) runs on the same node. Account
+  definitions live in the replicated config (`adapters.mail.settings.accounts`, no
+  secrets). Secrets resolve from that node's `secrets.toml`. The adapter pushes the full
+  list with resolved secrets (`PUT /v1/accounts`) on start, after any config or secret
+  change (the agent rebuilds the adapter), and whenever `GET /v1/health` reports another
+  `accounts_rev`, e.g. after orbit-mail restarted. orbit-mail keeps the secrets in
+  memory only. Before the first push after a restart, search still works over the
+  accounts that were active last time, but nothing syncs.
+* Data: `ORBIT_HOME/mail/` with `state.db` (SQLite WAL: accounts, per-folder
+  UIDVALIDITY/UIDNEXT/HIGHESTMODSEQ/backfill cursor, message metadata, locations
+  `(folder, UIDVALIDITY, UID) → message`, threads, daily download counters), `index/`
+  (Tantivy), and `blobs/<aa>/<sha256>.eml.zst` (full mode, content-addressed).
+  `orbit-mail reindex` rebuilds the index from `state.db` + blobs. A schema change
+  recreates the index and reindexes automatically.
+
+### Sync
+
+* Gmail syncs only All Mail, found by the SPECIAL-USE `\All` attribute (the name is
+  localized). It uses `X-GM-MSGID` as the stable id (message id
+  `<account>.<16 hex msgid>`, which dedupes across labels), `X-GM-THRID` as the thread
+  (`<account>.t<hex>`) and `X-GM-LABELS` as labels. IDLE runs on INBOX, and after a
+  wake-up the sync fetches from All Mail. Web link:
+  `https://mail.google.com/mail/u/<email>/#all/<hex msgid>`.
+* Generic IMAP syncs the configured folders (default INBOX plus the `\Sent` folder,
+  found by name when the server lacks SPECIAL-USE). Messages are located by
+  folder+UIDVALIDITY+UID and deduplicated by Message-ID; folders become labels
+  (`Inbox`, `Sent`, …). Threads come from References/In-Reply-To.
+* Incremental sync checks UIDNEXT for new UIDs and, with CONDSTORE, uses
+  `CHANGEDSINCE <HIGHESTMODSEQ>` for flag and label changes. When UIDVALIDITY changes,
+  the folder is resynced: re-found messages keep their ids, and messages not found again
+  count as deleted.
+* The backfill runs newest first in batches of 50, fetching ids and sizes first to skip
+  known messages, then bodies in chunks of 8 MB or less. It resumes after a restart from
+  the persisted cursor, reports `sync.progress`, and stops for the day at
+  `max_download_mb_per_day` (default 1024). `[THROTTLED]`/BYE responses back off
+  exponentially (from 60 s up to 30 min). Auth failures wait 15 min or for a manual sync.
+* Real time: IDLE is re-issued every 25 min, reconnects use exponential backoff, and
+  servers without IDLE are polled every 2 min.
+* Deletions are detected with `UID SEARCH ALL` against the known UIDs (every 10 min, after
+  an EXPUNGE during IDLE, and on `POST /sync`). Light mode deletes the local copy; full
+  mode keeps it with `deleted_on_server` (searchable via `is:deleted`).
+* Read-only: EXAMINE, `BODY.PEEK[]`, never STORE/EXPUNGE.
+* `mail.received` is emitted only for UIDs at or above the folder's baseline (its UIDNEXT
+  when the folder was first seen, or after a UIDVALIDITY reset), with an INTERNALDATE
+  less than 48 h old. It is not emitted for your own mail (sent, drafts, from the account
+  address), and for generic IMAP only for INBOX. It is emitted after the message has been
+  committed to the index.
+* Modes: in `full`, everything is downloaded and indexed (text body, or HTML converted to
+  text; attachment names; text of PDFs via `pdf-extract`, max 15 MB with a 20 s timeout,
+  and of `text/*` parts and nested messages). In `light`, only mail from the last
+  `light_days` (default 90) is kept: headers plus a 2 KB snippet, with at most 64 KB
+  downloaded per message (`BODY.PEEK[]<0.65536>` for large messages). Older mail is
+  pruned hourly. Full messages are fetched from the server on demand. Search falls back
+  to the server for mail older than the window, using `X-GM-RAW "<query> before:<cutoff>"`
+  on Gmail and RFC 3501 `SEARCH` built from the query (`TEXT`/`FROM`/`TO`/`CC`/`SUBJECT`/
+  `SINCE`/`BEFORE`/`NOT`/`OR`) elsewhere. Server hits carry `source: "server"` and an id
+  `<account>.s<uidvalidity>.<uid>.<hex folder>` that `GET /v1/messages/{id}` resolves
+  on demand.
+
+### Index and query language
+
+Fields: `id`, `account`, `thread`, `date` (i64, fast + indexed), `from` (text) +
+`from_addr` (raw), `to`, `cc`, `subject`, `body` (stored for snippets),
+`attachment_names`, `attachment_text`, `labels` (facet, `/inbox`, `/work/clients`),
+`has_attachment`, `folder`, `deleted`. The text tokenizer lower-cases and ASCII-folds.
+`subject_de/_en`, `body_de/_en` and `attachment_text_de/_en` hold German- and
+English-stemmed variants; bodies go into the variant of the language `whatlang` detects,
+or both when detection is unreliable. Free text uses a dismax over all variants with
+boosts subject 3 > from 2 > to 1.2 > body 1 > attachment names 0.8 > attachment text
+0.6, BM25 scored. Queries without free text sort newest first. With fewer than 3 hits
+the query is retried with fuzzy terms (distance 1 for 5+ characters) and prefixes (4+
+characters, for German compounds). Snippets are highlighted (`<b>` in `snippet_html`).
+There is one IndexWriter with a 50 MB heap, committed in batches, every 3 s, and before
+events.
+
+Syntax (Gmail-like): words (ANDed), `"phrase"`, `-term`, `a OR b`, `( … )`, `from:`, `to:`
+(To + Cc), `cc:`, `subject:`, `label:`/`in:`, `account:`, `has:attachment`, `filename:`,
+`before:`/`after:` (`YYYY/MM/DD`, `YYYY-MM-DD`, unix seconds), `newer_than:`/`older_than:`
+(`h d w m y`), `is:deleted`.
+
+### HTTP API (orbit-mail)
+
+`127.0.0.1:7480` by default (non-loopback needs `--allow-remote`). Every endpoint except
+`GET /v1/health` requires `Authorization: Bearer <token>`. The token comes from
+`ORBIT_MAIL_TOKEN`, from `--token-file`, or from the `mail_api_token` secret.
+
+| Endpoint | Body / result |
+|---|---|
+| `GET /v1/health` | `{ok, version, accounts_rev, accounts, uptime_secs}` |
+| `PUT /v1/accounts` | `{accounts: [AccountSpec]}` → `{accounts_rev, accounts}` (the full desired list, secrets included) |
+| `GET /v1/accounts` | `{accounts: [{id, email, provider, mode, state: connecting\|backfilling\|idle\|error, progress: {done, total}, counts: {messages, deleted_on_server}, last_sync_ms, last_error, folders, realtime: idle\|poll, paused_until_ms}], accounts_rev}` |
+| `POST /v1/search` | `{q, account?, limit?, offset?}` → `{total, hits: [Hit], fuzzy, server_errors?}` |
+| `GET /v1/messages/{id}?max_chars=` | `{id, account, thread_id, date_ms, from, from_name, to, cc, subject, message_id, text, text_truncated, text_source: archive\|server\|snippet, attachments: [{index, filename, mime, size}], labels, has_attachments, web_url, source, deleted_on_server, size}` |
+| `GET /v1/messages/{id}/attachments/{index}` | bytes (`Content-Type`, `Content-Disposition`) |
+| `GET /v1/messages/{id}/raw` | `message/rfc822` |
+| `GET /v1/threads/{thread_id}` | `{thread_id, subject, count, messages: [Hit]}` (oldest first) |
+| `POST /v1/accounts/{id}/sync`, `POST /v1/sync` | `{requested}` |
+| `GET /v1/events` | SSE: `mail.received`, `sync.progress {account, state, done, total}`, `account.error {account, error}` |
+
+```text
+AccountSpec { id, email, provider: gmail|imap, host?, port?, tls?: tls|starttls|none, auth: app_password|oauth|password,
+              mode: full|light, light_days?, folders?, username?, max_download_mb_per_day?, allow_insecure?,
+              password?, oauth?: {client_id, client_secret, refresh_token, token_url?}, config_error? }
+Hit { id, account, date_ms, from, from_name, to: [str], subject, snippet, labels, has_attachments, thread_id,
+      source: "local"|"server", score }
+```
+
+### `mail` adapter (kind `mail`)
+
+Settings: `base_url` (default `http://127.0.0.1:7480`), `token_secret` (default
+`mail_api_token`), `accounts: [{id, email, provider, host?, port?, tls?, auth, mode,
+light_days?, folders?, username?, max_download_mb_per_day?, password_secret?,
+oauth_client_id?, oauth_client_secret?, oauth_refresh_secret?}]`. The secret names
+default to `mail_<id>_password`, `mail_<id>_oauth_client_secret` and
+`mail_<id>_oauth_refresh`. If a secret is missing, the account is pushed with
+`config_error` and shows as `error`.
+
+| Intent | Permission | Input → Output |
+|---|---|---|
+| `mail.search` | read | `{query, account?, limit?, offset?}` → `{total, hits, fuzzy}` |
+| `mail.get` | read | `{id, max_chars?}` → message (as `GET /v1/messages/{id}`) |
+| `mail.thread` | read | `{thread_id}` → thread |
+| `mail.accounts` | read | `{}` → `{accounts}` |
+| `mail.sync` | write | `{account?}` → `{requested}` |
+| `mail.to_paperless` | write | `{id, attachments?: [index]\|"all", include_message?}` → `{id, uploaded: [{kind, filename, task_id}], task_ids}`. Default: all attachments, or the message as `.eml` (paperless-ngx consumes it natively) when there are none. Calls `paperless.upload` (as `System`) with the subject as title and the mail date as `created` |
+
+Event `mail.received {id, account, date_ms, from, from_name, subject, snippet, labels,
+has_attachments}` is forwarded from SSE, reconnecting with backoff. The glance shows
+accounts, total messages and sync state/progress. Palette `search()` returns kind
+`email` hits with `open_intent: mail.get`. The assistant's router and task compiler
+prompts include mail examples: `mail.search` for "find the email from …", and
+`mail.received` triggers with a `contains` condition or a fuzzy check for "is this
+urgent?".
+
+### OAuth
+
+The user's own Google Cloud OAuth client (type Desktop app) runs the installed-app flow
+with PKCE (S256), a loopback redirect on `127.0.0.1:<random port>`, `access_type=offline`,
+`prompt=consent` and scope `https://mail.google.com/`. The refresh token is stored as a
+secret on the mail node; access tokens are refreshed automatically 2 minutes before
+expiry and sent as SASL XOAUTH2 (`user=<email>\x01auth=Bearer <token>\x01\x01`). The
+consent screen must be "In production" (in Testing mode refresh tokens expire after 7
+days; `invalid_grant` errors say so).

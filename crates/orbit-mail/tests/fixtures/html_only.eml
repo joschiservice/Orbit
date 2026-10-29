@@ -1,0 +1,9 @@
+From: Shop <noreply@shop.example>
+To: me@example.com
+Subject: Shipping update
+Date: Wed, 02 Oct 2024 08:30:00 +0200
+Message-ID: <ship-4711@shop.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<html><head><style>p { color:red }</style></head><body><p>Hello,</p><p>Your order <b>4711</b> has shipped.</p></body></html>

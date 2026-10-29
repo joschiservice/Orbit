@@ -3,6 +3,7 @@
 mod conn;
 mod fmt;
 mod install;
+mod mail;
 mod mcp;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -200,6 +201,11 @@ enum Cmd {
     Agent {
         #[command(subcommand)]
         cmd: AgentCmd,
+    },
+    /// Mail: orbit-mail setup, accounts, search, sync.
+    Mail {
+        #[command(subcommand)]
+        cmd: mail::MailCmd,
     },
 }
 
@@ -1137,6 +1143,7 @@ async fn run(opt: Opt) -> Result<()> {
             AgentCmd::Install { bin, print } => install::install(&paths, bin, print)?,
             AgentCmd::Uninstall => install::uninstall()?,
         },
+        Cmd::Mail { cmd } => mail::run(&cli()?, cmd, json_out).await?,
     }
     Ok(())
 }

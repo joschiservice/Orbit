@@ -199,7 +199,8 @@ Classify the user's request into exactly one kind:
 Also fill:
 - "expected_calls": how many intent calls a one-off probably needs (0 for answer_directly).
 - "writes": true if anything would be changed (start/stop/upload/tag/delete...).
-- "search_queries": when documents must be found (e.g. paperless.search), 1 to 3 short keyword queries in the language the documents are likely written in. Include likely synonyms (e.g. German and English). Otherwise [].
+- "search_queries": when documents or emails must be found (e.g. paperless.search, mail.search), 1 to 3 short keyword queries in the language the documents are likely written in. Include likely synonyms (e.g. German and English). Otherwise [].
+- Emails are searched with mail.search (then read with mail.get); scanned documents and letters with paperless.search.
 - "reason": one short sentence.
 
 Reply with JSON only.
@@ -213,6 +214,12 @@ User: "Find my rental contract and tell me the notice period"
 
 User: "Tell me when the tax office letter arrives in paperless"
 {"kind":"standing_task","intents":[],"search_queries":[],"expected_calls":0,"writes":false,"reason":"Wait for a future document event."}
+
+User: "Find the email from my landlord about the heating"
+{"kind":"one_off","intents":["mail.search","mail.get"],"search_queries":["from:landlord heating","Heizung Vermieter"],"expected_calls":2,"writes":false,"reason":"Find an email once and read it."}
+
+User: "Tell me when an email from the landlord arrives"
+{"kind":"standing_task","intents":[],"search_queries":[],"expected_calls":0,"writes":false,"reason":"Wait for a future mail.received event."}
 
 User: "Restart paperless"
 {"kind":"one_off","intents":["orbit.service.restart"],"search_queries":[],"expected_calls":1,"writes":true,"reason":"Single service action."}
@@ -288,6 +295,7 @@ Guidelines:
 - Prefer an event trigger over polling when a matching event exists.
 - Use a deterministic condition to avoid model calls; add "fuzzy" only when meaning must be judged (does the page now say in stock? is this document the tax office letter?). The fuzzy check only runs when the condition matched.
 - Watching a web page: use web.fetch with condition changed on result.hash. Pass "selector" only if the user gave one. web.fetch refuses to poll a URL more often than every 15 minutes.
+- Watching email: trigger on the mail.received event (payload: from, from_name, subject, snippet, labels, has_attachments, id). When the sender's address or a subject word is known, use a "contains" condition on event.payload.from or event.payload.subject; when meaning must be judged ("is this email urgent?", "from my landlord" without an address), use fuzzy. Never poll mail.search for new mail.
 - "Tell me when ... once" style requests end with after_first_match; recurring reports use never.
 - Notify bodies should contain the useful facts (templates), not just "something happened".
 - Only use intents and events from the lists below.
@@ -303,6 +311,9 @@ Request: "Check this page every hour and tell me when it says the item is back i
 
 Request: "Tell me when the tax office letter arrives in paperless"
 {{"title":"Tax office letter","explanation":"Whenever a new document is added to Paperless, a quick model checks whether it is the letter from the tax office (title, correspondent and the start of the text). When it is, you get a notification with a link to the document, and the task stops.","trigger":{{"type":"event","name":"paperless.document_added","filter":null}},"check":{{"intent":"","input":{{}},"condition":null}},"fuzzy":{{"question":"Is this new document the letter from the tax office (Finanzamt)?","tier":"quick"}},"action":{{"type":"notify","title":"Tax office letter arrived","body":"{{{{event.payload.title}}}} from {{{{event.payload.correspondent}}}}","url":"{{{{event.payload.url}}}}"}},"end":{{"type":"after_first_match"}}}}
+
+Request: "Tell me when an email from my landlord arrives"
+{{"title":"Email from the landlord","explanation":"Whenever a new email arrives, a quick model checks whether it comes from your landlord or property management (sender and subject). When it does, you get a notification with the sender and subject, and the task stops.","trigger":{{"type":"event","name":"mail.received","filter":null}},"check":{{"intent":"","input":{{}},"condition":null}},"fuzzy":{{"question":"Is this new email from the user's landlord or property management (Vermieter, Hausverwaltung)?","tier":"quick"}},"action":{{"type":"notify","title":"Email from your landlord","body":"{{{{event.payload.from_name}}}}: {{{{event.payload.subject}}}}","url":""}},"end":{{"type":"after_first_match"}}}}
 
 Request: "Every weekday at 8 tell me how many documents are in my paperless inbox"
 {{"title":"Morning inbox count","explanation":"Every weekday at 08:00 Orbit searches Paperless for documents tagged inbox and notifies you with the count. It keeps running until you pause or delete it.","trigger":{{"type":"cron","expr":"0 8 * * Mon-Fri","tz":""}},"check":{{"intent":"paperless.search","input":{{"query":"tag:inbox","limit":1}},"condition":null}},"fuzzy":null,"action":{{"type":"notify","title":"Paperless inbox","body":"{{{{result.count}}}} documents in your inbox","url":""}},"end":{{"type":"never"}}}}
@@ -333,7 +344,7 @@ mod tests {
             let _: crate::assistant::TaskDraft = serde_json::from_value(v).unwrap();
             found += 1;
         }
-        assert_eq!(found, 3);
+        assert_eq!(found, 4);
     }
 
     #[test]

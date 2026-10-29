@@ -118,6 +118,98 @@ orbit call nasa.refresh       # fetch now instead of waiting for the daily refre
 orbit ambient                 # what the dashboard shows (--json for the raw feed)
 ```
 
+### Mail
+
+Orbit syncs your mail into a local, searchable archive and turns new mail into events
+("tell me when an email from the landlord arrives"). It runs as its own service,
+`orbit-mail`, next to the agent, by default on the VPS. A big initial sync therefore
+never slows down the control plane. Everything is embedded: Tantivy for search, SQLite
+for sync state, and zstd-compressed `.eml` files as the archive. There are no extra
+servers. Sync is read-only: Orbit never changes your mailbox or marks anything as read.
+
+**1. Install it on the VPS** (`deploy/install.sh` also installs the `orbit-mail` binary):
+
+```sh
+mac$ orbit mail setup --node vps     # the VPS agent writes a systemd unit (launchd on macOS) for
+                                     # `orbit-mail serve`, generates the API token into its
+                                     # secrets.toml and starts it; registers service + adapter `mail`
+mac$ orbit services                  # mail … running
+```
+
+orbit-mail is then a normal Orbit service: `orbit restart mail`, `orbit logs mail`,
+`orbit update mail`. Its API listens on `127.0.0.1:7480` on that node only.
+
+**2. Add Gmail accounts with an app password** (the simplest option). App passwords need
+2-Step Verification on the Google account. Create one at
+<https://myaccount.google.com/apppasswords> (any name, e.g. "Orbit"):
+
+```sh
+orbit mail account add you@gmail.com --app-password      # prompts for the 16-letter password (hidden)
+orbit mail account add work@company.com --gmail --app-password   # Google Workspace address
+orbit mail accounts                                      # state, backfill progress, counts
+```
+
+The login is tested before anything is saved, and the common failures are explained:
+wrong app password, 2-Step Verification missing, or IMAP disabled by a Workspace admin.
+The password is stored in the mail node's `secrets.toml`, never in the replicated config.
+Use `--password-stdin` to pipe it in.
+
+**Or with OAuth 2.0**, using your own Google Cloud OAuth client:
+
+1. In the Google Cloud console create a project, enable the Gmail API, and configure the
+   OAuth consent screen. Set its publishing status to **In production**: in "Testing"
+   mode Google expires refresh tokens after 7 days.
+2. Create credentials → OAuth client ID → **Desktop app**, and download the JSON.
+3. Run `orbit mail account add you@gmail.com --oauth --client-secret-file ~/Downloads/client_secret_….json`.
+   The browser opens Google's consent page (the URL is printed too) and Orbit receives
+   the code on a loopback port. Because the app is your own and unverified, Google shows
+   a one-time warning: choose Advanced → Go to … (unsafe). The scope is
+   `https://mail.google.com/`. The refresh token is stored as a secret on the mail node,
+   and access tokens are refreshed automatically.
+
+**Other providers** use plain IMAP:
+`orbit mail account add me@posteo.de --imap posteo.de:993 --password` (add `--starttls` for
+port 143). By default Orbit syncs INBOX and the Sent folder; pick others with `--folders INBOX,Archive`.
+
+**Modes:**
+
+* `--mode full` (default): downloads everything and indexes headers, the text body, attachment
+  names, and the text of PDF and text attachments. Raw messages are kept as compressed
+  blobs. Mail deleted on the server stays in the archive, marked `is:deleted`.
+* `--mode light --light-days 90`: keeps only headers and a ~2 KB snippet for the last 90 days.
+  Full messages are fetched from the server on demand, and older mail is found by
+  server-side search (results show `source: server`).
+
+**Search** (`orbit mail search '…'`, the `mail.search` intent, the palette, the assistant)
+uses a Gmail-like syntax: `from:` `to:` `cc:` `subject:` `label:`/`in:` `account:`
+`has:attachment` `filename:pdf` `before:2024/12/31` `after:2024-01-01` `newer_than:7d`
+`older_than:1y` `"exact phrase"` `-exclude` `a OR b` `is:deleted`. Free text is BM25-ranked.
+German and English words match their stems ("Kündigungsfristen" finds "Kündigungsfrist").
+When a query returns few results, Orbit retries it typo-tolerantly and also matches word
+prefixes, so "heizung" finds "Heizungswartung".
+
+```sh
+orbit mail search 'from:hausverwaltung kündigung'
+orbit call mail.get '{"id":"<id from search>"}'
+orbit call mail.to_paperless '{"id":"<id>"}'     # attachments (or the .eml) into paperless
+orbit events 'mail.*'                             # mail.received as new mail arrives (IDLE)
+orbit ask "tell me when an email from my landlord arrives"
+```
+
+**Disk and bandwidth.** The first sync of a large mailbox takes a while. The backfill is
+newest first and resumes after restarts, and it stays under 1 GB per account per day
+(`--max-download-mb-per-day`). Gmail allows about 2.5 GB/day of IMAP downloads, which
+leaves room for your phone and other clients. New mail arrives within seconds through
+IMAP IDLE, or every 2 minutes on servers without IDLE. As a rough guide, measured with
+1,000 synthetic ~10 KB messages: the search index needs about 5–6 MB per 1,000 messages,
+the zstd blobs about half the raw size, and orbit-mail uses about 40 MB of RAM while
+backfilling. Mail with large attachments needs correspondingly more blob space.
+
+**Backups.** Back up `ORBIT_HOME/mail/blobs/` (the archive itself) and `state.db`. The
+index can be rebuilt any time with `orbit-mail reindex`: stop the service first with
+`orbit stop mail`, run it on the node, then `orbit start mail`. `orbit-mail stats` shows
+counts and disk usage.
+
 ## Apple app (macOS and iOS)
 
 Needs Xcode 27+, XcodeGen (`brew install xcodegen`) and an agent running on the Mac
@@ -191,7 +283,7 @@ are forwarded, so every command works from any node.
 | `orbit metrics [--node N] [-w]` | Node metrics (stream with `-w`) |
 | `orbit service add NAME --node N (--docker C [--image I --port P --env E --volume V] \| --compose F [--project P --main S] \| --launchd L [--plist P] \| --systemd U [--user] \| --command-start … --command-stop … [--command-status/logs/update …]) [--web-ui URL] [--adapter ID] [--stopped]` | Define a service |
 | `orbit service rm NAME` | Remove a service definition |
-| `orbit adapter add ID --kind paperless\|lmstudio\|web\|nasa [--service S] [--on NODE \| --node NODE] [--setting k=v]…` / `adapter rm ID` | Adapters |
+| `orbit adapter add ID --kind paperless\|lmstudio\|web\|nasa\|mail [--service S] [--on NODE \| --node NODE] [--setting k=v]…` / `adapter rm ID` | Adapters |
 | `orbit secret set NAME VALUE` / `secret ls` | Node-local secrets (the agent reloads them automatically) |
 | `orbit intents [--all]` | Reachable intents |
 | `orbit call INTENT ['{json}'\|@file.json]` | Invoke an intent as the user |
@@ -206,6 +298,9 @@ are forwarded, so every command works from any node.
 | `orbit push configure … \| push test` | APNs |
 | `orbit ambient` | The ambient-mode feed (items, status, today's image) |
 | `orbit nasa key KEY [--secret NAME]` | api.nasa.gov key for the `nasa` adapter (stored on the anchor) |
+| `orbit mail setup [--node N] [--bin P] [--listen A] [--print]` | Install orbit-mail on a node (systemd/launchd), generate its API token, register service + adapter `mail` |
+| `orbit mail account add EMAIL [--gmail \| --imap HOST:PORT [--starttls]] [--app-password \| --oauth --client-id ID --client-secret-file F \| --password] [--password-stdin] [--mode full\|light] [--light-days N] [--folders A,B]` / `mail account rm ID` | Mail accounts (login checked before saving; secrets go to the mail node) |
+| `orbit mail accounts` / `mail search QUERY [--account ID]` / `mail sync [ID]` | Mail status, search, sync now |
 | `orbit mcp` | MCP server over stdio |
 | `orbit rpc METHOD ['{json}']` | Raw RPC (see docs/ARCHITECTURE.md) |
 | `orbit agent install [--bin P] [--print] \| agent uninstall` | launchd / systemd |
@@ -220,7 +315,8 @@ crates/
   orbit-net         QUIC + mTLS with ed25519 device certs; Server/Handler, OrbitClient/NodeConn/Peer
   orbit-services    docker / compose / launchd / systemd / command runtimes, node metrics
   orbit-config      signed Automerge config log, enrollment, conflicts
-  orbit-adapters    paperless, lmstudio (llm.chat), web
+  orbit-adapters    paperless, lmstudio (llm.chat), web, nasa, mail
+  orbit-mail        the mail service (lib + `orbit-mail` binary): IMAP sync, Tantivy search, blob archive
   orbit-assistant   assistant, task compiler, scheduler, approvals, grants, audit
   orbit-push        APNs notifier
   orbit-agent       the node daemon (lib + `orbit-agent` binary): composition, router, mesh
@@ -232,7 +328,7 @@ docs/ARCHITECTURE.md  the contract between crates and clients
 ```
 
 Files under `ORBIT_HOME`: `device.key`, `owner.key` (owner node only), `agent.toml`,
-`secrets.toml`, `config/` (the config log), `orbit.db`.
+`secrets.toml`, `config/` (the config log), `orbit.db`, `mail/` (orbit-mail: `state.db`, `index/`, `blobs/`).
 
 ### Linux build
 
@@ -253,5 +349,8 @@ cargo test -p orbit-agent --test e2e --test phase2     # two-node end-to-end tes
 ```
 
 Docker tests in `orbit-services` use the local Docker daemon (skipped if absent). The
-real-paperless tests in `orbit-adapters` are `#[ignore]`d; see
+real-IMAP tests of `orbit-mail` run against GreenMail in Docker and are `#[ignore]`d
+(`cargo test -p orbit-mail --test greenmail -- --ignored`). `scripts/mail-e2e.sh` runs a
+full end-to-end flow (agent + `orbit mail setup` + GreenMail; `MEASURE=1` adds a
+1,000-message backfill measurement). The real-paperless tests in `orbit-adapters` are `#[ignore]`d; see
 `crates/orbit-adapters/tests/fixtures/paperless-compose.yml`.

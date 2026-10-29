@@ -1,0 +1,22 @@
+From: Alice Example <Alice@Example.com>
+To: Bob <bob@example.com>, carol@example.org
+Cc: Dave <dave@example.net>
+Subject: Quarterly report
+Date: Tue, 01 Oct 2024 10:00:00 +0000
+Message-ID: <report-1@example.com>
+In-Reply-To: <root-0@example.com>
+References: <root-0@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt"
+
+--alt
+Content-Type: text/plain; charset=utf-8
+
+Hi Bob,
+this is the plain text version of the quarterly report.
+Revenue grew nicely.
+--alt
+Content-Type: text/html; charset=utf-8
+
+<html><body><p>Hi Bob,</p><p>this is the <b>HTML version</b> of the quarterly report.</p></body></html>
+--alt--

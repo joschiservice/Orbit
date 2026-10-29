@@ -129,6 +129,9 @@ impl Secrets {
     pub fn insert(&mut self, name: impl Into<String>, value: impl Into<String>) {
         self.values.insert(name.into(), value.into());
     }
+    pub fn remove(&mut self, name: &str) -> Option<String> {
+        self.values.remove(name)
+    }
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;

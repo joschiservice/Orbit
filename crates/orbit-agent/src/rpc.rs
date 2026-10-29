@@ -237,6 +237,42 @@ impl Core {
             }
             // Store an api.nasa.gov key in this node's secrets.toml (sent to the anchor
             // by `orbit nasa key`). The adapter picks it up when secrets.toml changes.
+            // Install and start orbit-mail on this node (sent by `orbit mail setup`).
+            "mail.setup" => {
+                let bin = params_v.get("bin").and_then(Value::as_str).map(String::from);
+                let listen = params_v
+                    .get("listen")
+                    .and_then(Value::as_str)
+                    .unwrap_or("127.0.0.1:7480")
+                    .to_string();
+                let print = params_v.get("print").and_then(Value::as_bool).unwrap_or(false);
+                let paths = self.paths.clone();
+                let mut r = tokio::task::spawn_blocking(move || {
+                    crate::mail_setup::setup(&paths, bin.as_deref(), &listen, print)
+                })
+                .await
+                .map_err(|e| OrbitError::internal(e.to_string()))?
+                .map_err(|e| OrbitError::internal(format!("{e:#}")))?;
+                r["node"] = json!(self.node_name);
+                Ok(r)
+            }
+            // Store mail account credentials in this node's secrets.toml (`mail_*` only;
+            // sent by `orbit mail account add/rm` to the node running orbit-mail).
+            "mail.set_secrets" => {
+                let set = params_v
+                    .get("secrets")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                let remove: Vec<String> = params_v
+                    .get("remove")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                let names = crate::mail_setup::set_secrets(&self.paths, &set, &remove)
+                    .map_err(|e| OrbitError::invalid(format!("{e:#}")))?;
+                Ok(json!({ "node": self.node_name, "secrets": names, "removed": remove }))
+            }
             "nasa.set_key" => {
                 let key = params_v
                     .get("key")

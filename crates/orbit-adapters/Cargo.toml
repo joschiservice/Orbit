@@ -19,6 +19,7 @@ hex.workspace = true
 chrono.workspace = true
 url.workspace = true
 reqwest.workspace = true
+futures.workspace = true
 scraper = "0.29"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 

@@ -21,6 +21,7 @@ pub mod builtins;
 pub mod context;
 pub mod gate;
 pub mod handler;
+pub mod mail_setup;
 pub mod mesh;
 pub mod notify;
 pub mod router;

@@ -19,6 +19,7 @@ orbit-adapters = { path = "crates/orbit-adapters" }
 orbit-assistant = { path = "crates/orbit-assistant" }
 orbit-push = { path = "crates/orbit-push" }
 orbit-client = { path = "crates/orbit-client" }
+orbit-mail = { path = "crates/orbit-mail", default-features = false }
 
 anyhow = "1"
 thiserror = "2"
