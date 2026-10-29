@@ -1,0 +1,6 @@
+[bindings.swift]
+# Swift module the generated `orbit_ffi.swift` is compiled into (SwiftPM target in
+# apple/OrbitKit), and the C module of the xcframework headers it imports.
+module_name = "OrbitCoreFFI"
+ffi_module_name = "orbit_ffiFFI"
+ffi_module_filename = "orbit_ffiFFI"

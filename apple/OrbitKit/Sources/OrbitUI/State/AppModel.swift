@@ -116,6 +116,15 @@ public final class AppModel {
 
     public func start() {
         guard eventTask == nil else { return }
+        if !api.isEnrolled, let token = BackendFactory.devJoinToken {
+            let name = BackendFactory.devDeviceName ?? "Orbit app"
+            Task {
+                do {
+                    try await join(token: token, name: name)
+                    show("Joined your Orbit as \(name)")
+                } catch { report(error) }
+            }
+        }
         eventTask = Task { [weak self] in
             guard let stream = self?.api.events(["*"]) else { return }
             for await ev in stream {

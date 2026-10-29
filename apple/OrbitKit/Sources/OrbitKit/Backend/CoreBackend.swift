@@ -17,7 +17,7 @@ import OrbitCoreFFI
 ///     public func unsubscribe(id: UInt64)
 /// }
 /// public protocol EventListener: AnyObject { func onEvent(eventJson: String) }
-/// public enum OrbitFfiError: Error { ... code: String, message: String ... }
+/// public enum OrbitFfiError: Error { case Failed(code: String, message: String, dataJson: String) }
 /// ```
 public final class CoreBackend: OrbitBackend, @unchecked Sendable {
     private let client: OrbitClient
@@ -54,25 +54,15 @@ public final class CoreBackend: OrbitBackend, @unchecked Sendable {
         func onEvent(eventJson: String) { handler(eventJson) }
     }
 
-    /// Maps `OrbitFfiError` (whatever shape UniFFI generated: an enum case with
-    /// `code`/`message` associated values, or a flat error) into `OrbitError`.
+    /// Maps `OrbitFfiError.Failed(code:message:dataJson:)` into `OrbitError`.
+    /// `dataJson` carries `OrbitError::data`, e.g. `{"approval_id": ...}`.
     static func map(_ error: Error) -> OrbitError {
         if let e = error as? OrbitError { return e }
-        var code: String?
-        var message: String?
-        func scan(_ value: Any, depth: Int) {
-            guard depth < 4 else { return }
-            for child in Mirror(reflecting: value).children {
-                switch child.label {
-                case "code": code = code ?? (child.value as? String)
-                case "message": message = message ?? (child.value as? String)
-                default: scan(child.value, depth: depth + 1)
-                }
-            }
+        if case let OrbitFfiError.Failed(code, message, dataJson) = error {
+            let data = dataJson.isEmpty ? JSONValue.null : ((try? JSONValue(parsing: dataJson)) ?? .null)
+            return OrbitError(ErrorCode(rawValue: code) ?? .internal, message, data: data)
         }
-        scan(error, depth: 0)
-        let data: JSONValue = message.flatMap { try? JSONValue(parsing: $0) }?.objectValue.map { .object($0) } ?? .null
-        return OrbitError(ErrorCode(rawValue: code ?? "") ?? .internal, message ?? String(describing: error), data: data)
+        return OrbitError(.internal, String(describing: error))
     }
 }
 #endif

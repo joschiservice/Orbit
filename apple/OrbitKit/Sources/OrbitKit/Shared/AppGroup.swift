@@ -15,8 +15,15 @@ public enum AppGroup {
         return base.appendingPathComponent("dev.orbit", isDirectory: true)
     }
 
-    /// `data_dir` handed to `OrbitClient` (device key + local config replica).
-    public static var dataDirectory: URL { containerURL.appendingPathComponent("orbit", isDirectory: true) }
+    /// `data_dir` handed to `OrbitClient` (device key + local config replica). Shared by
+    /// the app and its extensions so they act as the same enrolled device.
+    /// `ORBIT_DATA_DIR` overrides it (development / testing against local agents).
+    public static var dataDirectory: URL {
+        if let dir = ProcessInfo.processInfo.environment["ORBIT_DATA_DIR"], !dir.isEmpty {
+            return URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return containerURL.appendingPathComponent("orbit", isDirectory: true)
+    }
 
     public static var snapshotURL: URL { containerURL.appendingPathComponent("widget-snapshot.json") }
 
@@ -35,6 +42,19 @@ public enum BackendFactory {
         return UserDefaults.standard.bool(forKey: "ORBIT_MOCK")
     }
 
+    /// Development: `ORBIT_JOIN_TOKEN` (env or `-ORBIT_JOIN_TOKEN <token>`) enrolls an
+    /// unenrolled device on launch; `ORBIT_DEVICE_NAME` names it.
+    public static var devJoinToken: String? {
+        if let t = ProcessInfo.processInfo.environment["ORBIT_JOIN_TOKEN"], !t.isEmpty { return t }
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-ORBIT_JOIN_TOKEN"), i + 1 < args.count { return args[i + 1] }
+        return nil
+    }
+    public static var devDeviceName: String? { ProcessInfo.processInfo.environment["ORBIT_DEVICE_NAME"] }
+
+    /// Why the core backend wasn't used (shown in Settings), if it wasn't.
+    nonisolated(unsafe) public private(set) static var coreError: String?
+
     public static var coreAvailable: Bool {
         #if canImport(OrbitCoreFFI)
         return true
@@ -45,7 +65,9 @@ public enum BackendFactory {
 
     public static func make(dataDir: URL = AppGroup.dataDirectory) -> (OrbitBackend, BackendKind) {
         #if canImport(OrbitCoreFFI)
-        if !forceMock, let core = try? CoreBackend(dataDir: dataDir) { return (core, .core) }
+        if !forceMock {
+            do { return (try CoreBackend(dataDir: dataDir), .core) } catch { coreError = "\(error.localizedDescription)" }
+        }
         #endif
         let unenrolled = ProcessInfo.processInfo.environment["ORBIT_MOCK_UNENROLLED"] == "1"
         return (MockBackend(enrolled: !unenrolled), .mock)
