@@ -1,0 +1,283 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  :root { --serif: "Iowan Old Style", "New York", ui-serif, Charter, Georgia, serif;
+          --sans: -apple-system, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+          --mono: ui-monospace, "SF Mono", Menlo, monospace; }
+  .wrap { display:flex; flex-direction:column; gap:12px; }
+  .bezel { padding:16px; border-radius:var(--radius); background:#0a0a0b; box-shadow:0 0 0 1px rgba(255,255,255,.06) inset; }
+  .screen { position:relative; width:100%; aspect-ratio:16/10; border-radius:8px; overflow:hidden; background:#000;
+            container-type:inline-size; color:#f4f1ea; --accent:#e8a462; --deep:#1a0f0a; --R:60px; }
+  .screen.ipad { aspect-ratio:4/3; }
+  .stash { display:none; }
+
+  /* photo + aperture intro */
+  .photo { position:absolute; inset:0; clip-path:circle(0px at 50% 50%); }
+  .photo img { position:absolute; inset:-4%; width:108%; height:108%; object-fit:cover; animation:drift 60s ease-in-out infinite alternate; transition:filter 1.6s ease, transform 1.6s ease; }
+  @keyframes drift { from { transform:scale(1) translate(0,0); } to { transform:scale(1.07) translate(-1.5%, -1%); } }
+  .s1 .photo { clip-path:circle(var(--R) at 50% 50%); transition:clip-path .9s cubic-bezier(.2,.8,.2,1); }
+  .s2 .photo { clip-path:circle(80% at 50% 50%); transition:clip-path 1.25s cubic-bezier(.7,0,.2,1); }
+  .ring { position:absolute; left:50%; top:50%; width:calc(var(--R) * 2 + 2px); height:calc(var(--R) * 2 + 2px); transform:translate(-50%,-50%); pointer-events:none; }
+  .ring svg { width:100%; height:100%; overflow:visible; }
+  .ring circle { fill:none; stroke:rgba(255,255,255,.75); stroke-width:1; vector-effect:non-scaling-stroke; stroke-dasharray:1000; stroke-dashoffset:1000; }
+  .s0 .ring circle, .s1 .ring circle { stroke-dashoffset:0; transition:stroke-dashoffset .9s cubic-bezier(.6,0,.2,1); }
+  .orbiter { position:absolute; inset:0; opacity:0; }
+  .orbiter i { position:absolute; left:50%; top:-3px; width:6px; height:6px; margin-left:-3px; border-radius:50%; background:#fff; box-shadow:0 0 10px #fff; }
+  .s0 .orbiter { opacity:1; animation:spin .9s cubic-bezier(.6,0,.2,1) forwards; }
+  @keyframes spin { from { transform:rotate(0) } to { transform:rotate(360deg) } }
+  .lens { position:absolute; inset:1px; border-radius:50%; overflow:hidden; opacity:0;
+          -webkit-mask:radial-gradient(closest-side, transparent calc(100% - 11px), #000 calc(100% - 8px), #000 100%);
+                  mask:radial-gradient(closest-side, transparent calc(100% - 11px), #000 calc(100% - 8px), #000 100%); }
+  .lens img { position:absolute; object-fit:cover; transform:scale(1.18); filter:saturate(1.4) brightness(1.25); }
+  .spec { position:absolute; inset:0; border-radius:50%; opacity:0;
+          background:conic-gradient(from 200deg, transparent 0 62%, rgba(255,255,255,.95) 70%, transparent 78%, transparent 92%, rgba(255,255,255,.4) 96%, transparent);
+          -webkit-mask:radial-gradient(closest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px), transparent 100%);
+                  mask:radial-gradient(closest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px), transparent 100%); }
+  .s1 .lens, .s1 .spec { opacity:1; transition:opacity .5s ease .35s; }
+  .s1 .spec { animation:spin 1.5s cubic-bezier(.4,0,.2,1) .3s; }
+  .s2 .ring { transform:translate(-50%,-50%) scale(7); opacity:0; transition:transform 1.25s cubic-bezier(.7,0,.2,1), opacity .7s ease .3s; }
+
+  /* shared type */
+  .layer { position:absolute; inset:0; pointer-events:none; }
+  .in > * { opacity:0; transform:translateY(10px); transition:opacity .9s ease, transform .9s cubic-bezier(.2,.8,.2,1); }
+  .ready .in > * { opacity:1; transform:none; }
+  .ready .in > *:nth-child(2) { transition-delay:.12s } .ready .in > *:nth-child(3) { transition-delay:.24s }
+  .ready .in > *:nth-child(4) { transition-delay:.36s } .ready .in > *:nth-child(5) { transition-delay:.48s }
+  .meta { font-family:var(--mono); font-size:max(9.5px, 1.25cqw); letter-spacing:.14em; text-transform:uppercase; color:rgba(244,241,234,.66); }
+  .acc { color:var(--accent); }
+  .credit { position:absolute; right:2.4%; top:50%; transform:translateY(-50%) rotate(180deg); writing-mode:vertical-rl;
+            font-family:var(--mono); font-size:max(8px, .95cqw); letter-spacing:.14em; text-transform:uppercase; color:rgba(244,241,234,.5); white-space:nowrap; }
+  .sw { display:inline-flex; gap:3px; vertical-align:middle; margin-left:8px; }
+  .sw b { width:max(7px, .9cqw); height:max(7px, .9cqw); border-radius:1.5px; background:var(--c); box-shadow:0 0 0 .5px rgba(255,255,255,.25) inset; }
+
+  /* A · editorial */
+  .A { opacity:0; transition:opacity .8s ease; }
+  .dirA .A { opacity:1; }
+  .A .scrim { position:absolute; inset:0; opacity:0; transition:opacity 1.4s ease;
+      background: linear-gradient(90deg, color-mix(in srgb, var(--deep) 88%, transparent) 0%, color-mix(in srgb, var(--deep) 45%, transparent) 38%, transparent 66%),
+                  linear-gradient(0deg, color-mix(in srgb, var(--deep) 70%, transparent) 0%, transparent 42%); }
+  .ready .A .scrim { opacity:1; }
+  .A .top { position:absolute; left:6%; top:8%; }
+  .A .time { font-family:var(--serif); font-weight:400; font-size:15cqw; line-height:.86; letter-spacing:-.035em; font-variant-numeric:lining-nums tabular-nums; margin-top:.9cqw; }
+  .A .story { position:absolute; left:6%; bottom:8.5%; width:50%; }
+  .seg { display:flex; gap:5px; margin-bottom:1.6cqw; }
+  .seg i { flex:1; height:1.5px; background:rgba(244,241,234,.22); position:relative; overflow:hidden; }
+  .seg i.done::after, .seg i.on::after { content:""; position:absolute; inset:0; background:rgba(244,241,234,.85); transform-origin:left; }
+  .seg i.on::after { animation:fill 6s linear forwards; background:var(--accent); }
+  @keyframes fill { from { transform:scaleX(0) } to { transform:scaleX(1) } }
+  .items { position:relative; min-height:13cqw; }
+  .item { position:absolute; inset:auto 0 0 0; opacity:0; transform:translateY(6px); transition:opacity .7s ease, transform .7s ease; }
+  .item.on { opacity:1; transform:none; transition-delay:.15s; }
+  .item .kick { margin-bottom:.9cqw; }
+  .item p { margin:0; font-family:var(--serif); font-size:max(17px, 3.15cqw); line-height:1.22; letter-spacing:-.005em; text-wrap:balance; }
+  .item .act { margin-top:1.2cqw; font-family:var(--sans); font-size:max(11px, 1.45cqw); color:rgba(244,241,234,.8); }
+  .item .act span { border-bottom:1px solid color-mix(in srgb, var(--accent) 70%, transparent); padding-bottom:1px; margin-right:1.6cqw; }
+  .A .status { position:absolute; right:6%; bottom:8.5%; text-align:right; line-height:1.9; }
+
+  /* B · instrument */
+  .B { opacity:0; transition:opacity .8s ease; }
+  .dirB .B { opacity:1; }
+  .dirB.ready .photo img { filter:blur(34px) saturate(1.35) brightness(.62); transform:scale(1.25); animation-play-state:paused; }
+  .B .grain { position:absolute; inset:0; opacity:.18; mix-blend-mode:overlay;
+      background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+  .B .dial { position:absolute; left:3%; top:50%; width:52%; aspect-ratio:1; transform:translateY(-50%); }
+  .screen.ipad .B .dial { width:56%; }
+  .B svg { width:100%; height:100%; overflow:visible; }
+  .B .orb { fill:none; stroke:rgba(244,241,234,.38); stroke-width:1; vector-effect:non-scaling-stroke; }
+  .B .orb.dim { stroke:rgba(244,241,234,.16); stroke-dasharray:2 3; }
+  .B .lbl { font-family:var(--mono); font-size:2.3px; letter-spacing:.35px; fill:rgba(244,241,234,.6); text-transform:uppercase; }
+  .B .clock { font-family:var(--sans); font-weight:200; font-size:15px; letter-spacing:-.6px; fill:#f4f1ea; font-variant-numeric:tabular-nums; }
+  .B .date { font-family:var(--mono); font-size:2.2px; letter-spacing:.5px; fill:rgba(244,241,234,.6); }
+  .B .lead { fill:none; stroke:var(--accent); stroke-width:1; vector-effect:non-scaling-stroke; }
+  .B .note { font-family:var(--sans); font-size:2.9px; fill:#f4f1ea; }
+  .B .note2 { font-family:var(--mono); font-size:2.1px; letter-spacing:.3px; fill:var(--accent); text-transform:uppercase; }
+  .B .side { position:absolute; left:58%; right:7%; top:13%; bottom:12%; display:flex; flex-direction:column; }
+  .B .rows { margin-top:2cqw; border-top:1px solid rgba(244,241,234,.18); }
+  .row { display:grid; grid-template-columns:7.5cqw 1fr; gap:1.2cqw; padding:1.35cqw 0 1.35cqw 1.2cqw; border-bottom:1px solid rgba(244,241,234,.12);
+         opacity:.42; transition:opacity .6s ease, box-shadow .6s ease; box-shadow:inset 0 0 0 transparent; }
+  .row.on { opacity:1; box-shadow:inset 2px 0 0 var(--accent); }
+  .row .t { font-family:var(--mono); font-size:max(9.5px, 1.2cqw); letter-spacing:.06em; color:rgba(244,241,234,.7); padding-top:.25cqw; }
+  .row .x { font-family:var(--sans); font-size:max(11.5px, 1.6cqw); line-height:1.32; }
+  .row .x small { display:block; font-size:max(10px, 1.25cqw); color:rgba(244,241,234,.6); margin-top:.3cqw; }
+  .B .foot { margin-top:auto; }
+
+  .controls { display:flex; gap:8px; flex-wrap:wrap; }
+  .grp { display:inline-flex; border:1px solid var(--border); border-radius:calc(var(--radius) - 2px); overflow:hidden; }
+  button { font:inherit; font-size:13px; padding:6px 12px; border:0; background:var(--secondary); color:var(--secondary-foreground); cursor:pointer; }
+  .grp button + button { border-left:1px solid var(--border); }
+  button.sel { background:var(--primary); color:var(--primary-foreground); }
+  .solo { border:1px solid var(--border); border-radius:calc(var(--radius) - 2px); }
+</style></head>
+<body>
+<div class="stash"><img id="src0" src="./carina.jpg"><img id="src1" src="./earth.jpg"></div>
+<div class="wrap">
+  <div class="bezel">
+    <div class="screen dirA" id="screen">
+      <div class="photo"><img id="photo" alt=""></div>
+
+      <div class="layer A">
+        <div class="scrim"></div>
+        <div class="top in"><div class="meta" id="dateA">Thu 29 Oct</div><div class="time" id="timeA">22:31</div></div>
+        <div class="story in">
+          <div class="seg" id="seg"></div>
+          <div class="items" id="itemsA"></div>
+        </div>
+        <div class="status in"><div class="meta">mac 12% · vps 31%</div><div class="meta acc">2 approvals waiting</div></div>
+      </div>
+
+      <div class="layer B">
+        <div class="grain"></div>
+        <div class="dial in"><svg viewBox="0 0 100 100" id="dial">
+          <ellipse class="orb dim" cx="50" cy="50" rx="49" ry="19" transform="rotate(-14 50 50)"/>
+          <ellipse class="orb" cx="50" cy="50" rx="41" ry="15.5" transform="rotate(-14 50 50)"/>
+          <ellipse class="orb" cx="50" cy="50" rx="27" ry="10.2" transform="rotate(-14 50 50)"/>
+          <text class="lbl" x="88" y="38.5">vps</text><text class="lbl" x="74" y="42.5">mac</text>
+          <text class="clock" x="50" y="53.5" text-anchor="middle" id="timeB">22:31</text>
+          <text class="date" x="50" y="58.6" text-anchor="middle" id="dateB">THU 29 OCT</text>
+          <polyline class="lead" id="lead" points=""/>
+          <g id="sats"></g>
+          <text class="note2" id="n2" x="0" y="0">paperless · 20:54</text>
+          <text class="note" id="n1" x="0" y="0">Tax office letter arrived</text>
+        </svg></div>
+        <div class="side in">
+          <div class="meta">Today <span class="acc">· 2 approvals waiting</span></div>
+          <div class="rows" id="rowsB"></div>
+          <div class="foot meta" id="footB"></div>
+        </div>
+      </div>
+
+      <div class="credit" id="credit"></div>
+      <div class="ring" id="ring">
+        <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="49.5" pathLength="1000" transform="rotate(-90 50 50)"/></svg>
+        <div class="lens"><img id="lensImg" alt=""></div>
+        <div class="spec"></div>
+        <div class="orbiter"><i></i></div>
+      </div>
+    </div>
+  </div>
+  <div class="controls">
+    <button class="solo" id="replay">Replay intro</button>
+    <span class="grp"><button id="dA" class="sel">A · Editorial</button><button id="dB">B · Instrument</button></span>
+    <span class="grp"><button id="mac" class="sel">Mac</button><button id="ipad">iPad</button></span>
+    <button class="solo" id="next">Next image</button>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const screen = $('screen');
+const IMAGES = [
+  { el: 'src0', title: 'Cosmic Cliffs, Carina Nebula', by: 'NASA, ESA, CSA, STScI', accent: '#e8a462', deep: '#1b1009',
+    fact: 'The ridge is the edge of a cavity carved out by radiation from young, hot stars, about 7,600 light-years away.' },
+  { el: 'src1', title: 'Aurora from the ISS', by: 'NASA, Expedition 40', accent: '#8fe39a', deep: '#06120a',
+    fact: 'From 400 km up, the crew sees auroras from above: curtains of oxygen glowing green about 100 km over the ground.' },
+];
+let imgIdx = 0;
+
+const ITEMS = () => [
+  { kick: 'Paperless · 20:54', text: 'The letter from the tax office arrived. It’s your 2025 assessment.', acts: ['Open document'], t: '20:54', short: 'Tax office letter arrived', sub: 'paperless · matched your standing task' },
+  { kick: 'Waiting for you', text: 'Tag four receipts from this week as “2026 taxes”?', acts: ['Approve', 'Not now'], t: 'now', short: 'Tag 4 receipts “2026 taxes”?', sub: 'approval · write' },
+  { kick: 'Web watch · 19:10', text: 'The bond refund page changed: refunds now take 10 days instead of 30.', acts: ['See the change'], t: '19:10', short: 'Bond refund page changed', sub: '10 days instead of 30' },
+  { kick: 'Tomorrow · 08:00', text: 'I’ll check paperless for anything new from your landlord.', acts: ['Edit task'], t: '08:00', short: 'Check for landlord letters', sub: 'standing task · weekdays' },
+  { kick: 'About this image', text: IMAGES[imgIdx].fact, acts: [], t: '', short: 'About this image', sub: IMAGES[imgIdx].title },
+];
+
+function sizeVars() { const r = screen.getBoundingClientRect(); const R = Math.round(Math.min(r.width, r.height) * .2);
+  screen.style.setProperty('--R', R + 'px');
+  const li = $('lensImg'); li.style.width = r.width + 'px'; li.style.height = r.height + 'px'; li.style.left = (R - r.width / 2) + 'px'; li.style.top = (R - r.height / 2) + 'px'; }
+new ResizeObserver(sizeVars).observe(screen);
+
+function palette(img, fb) {
+  // Accent = dominant vivid hue (saturation-weighted hue histogram), normalised to a readable tone;
+  // deep = average of the darkest pixels (for scrims); mid = the dominant hue at its natural lightness.
+  try {
+    const c = document.createElement('canvas'), w = 64, h = 40; c.width = w; c.height = h;
+    const x = c.getContext('2d'); x.drawImage(img, 0, 0, w, h); const d = x.getImageData(0, 0, w, h).data;
+    const bins = Array.from({length: 12}, () => ({ w: 0, h: 0, s: 0, l: 0 })), dark = [];
+    for (let i = 0; i < d.length; i += 4) {
+      const [H, S, L] = hsl(d[i], d[i+1], d[i+2]);
+      if (L < .14) dark.push([d[i], d[i+1], d[i+2]]);
+      if (S > .35 && L > .25 && L < .85) { const b = bins[Math.floor(H * 12) % 12], wt = S; b.w += wt; b.h += H * wt; b.s += S * wt; b.l += L * wt; }
+    }
+    const top = bins.reduce((a, b) => b.w > a.w ? b : a);
+    if (!top.w || !dark.length) return fb;
+    const H = top.h / top.w, S = top.s / top.w, L = top.l / top.w;
+    const D = dark.reduce((m, p) => [m[0] + p[0], m[1] + p[1], m[2] + p[2]], [0,0,0]).map(v => Math.round(v / dark.length * .8));
+    const hex = a => '#' + a.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+    return { accent: hex(rgb(H, Math.max(S, .62), .68)), deep: hex(D), mid: hex(rgb(H, S, Math.min(L, .45))) };
+  } catch (e) { return fb; }
+}
+function hsl(r, g, b) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+  if (mx === mn) return [0, 0, l]; const dd = mx - mn, s = l > .5 ? dd / (2 - mx - mn) : dd / (mx + mn);
+  const h = mx === r ? (g - b) / dd + (g < b ? 6 : 0) : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4; return [h / 6, s, l]; }
+function rgb(h, s, l) { const f = n => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); }; return [f(0), f(8), f(4)]; }
+function setImage(k) {
+  const I = IMAGES[k], src = $(I.el);
+  $('photo').src = src.src; $('lensImg').src = src.src;
+  const apply = () => { const p = palette(src, { accent: I.accent, deep: I.deep, mid: I.accent });
+    screen.style.setProperty('--accent', p.accent); screen.style.setProperty('--deep', p.deep);
+    const sw = `<span class="sw"><b style="--c:${p.deep}"></b><b style="--c:${p.mid}"></b><b style="--c:${p.accent}"></b></span>`;
+    $('credit').innerHTML = `${I.title} &nbsp;—&nbsp; ${I.by}`;
+    $('footB').innerHTML = `${I.title}${sw}`; };
+  src.complete ? apply() : src.onload = apply;
+  buildItems();
+}
+
+let cur = 0, timer = null;
+function buildItems() {
+  const items = ITEMS();
+  $('seg').innerHTML = items.map(() => '<i></i>').join('');
+  $('itemsA').innerHTML = items.map(it => `<div class="item"><div class="meta kick acc">${it.kick}</div><p>${it.text}</p>${it.acts.length ? `<div class="act">${it.acts.map(a => `<span>${a}</span>`).join('')}</div>` : ''}</div>`).join('');
+  $('rowsB').innerHTML = items.slice(0, 4).map(it => `<div class="row"><div class="t">${it.t}</div><div class="x">${it.short}<small>${it.sub}</small></div></div>`).join('');
+  show(cur);
+}
+function show(n) {
+  cur = n;
+  [...$('seg').children].forEach((e, i) => { e.className = i < n ? 'done' : i === n ? 'on' : ''; });
+  [...$('itemsA').children].forEach((e, i) => e.classList.toggle('on', i === n));
+  [...$('rowsB').children].forEach((e, i) => e.classList.toggle('on', i === Math.min(n, 3)));
+}
+function rotate() { clearInterval(timer); timer = setInterval(() => show((cur + 1) % ITEMS().length), 6000); }
+
+// instrument: satellites on rings with a leader line to the item that has news
+const PHI = -14 * Math.PI / 180;
+const ell = (rx, ry, th) => [50 + rx * Math.cos(th) * Math.cos(PHI) - ry * Math.sin(th) * Math.sin(PHI), 50 + rx * Math.cos(th) * Math.sin(PHI) + ry * Math.sin(th) * Math.cos(PHI)];
+const SATS = [ { rx: 41, ry: 15.5, th: 4.2, sp: .045, r: 1.15, news: true }, { rx: 41, ry: 15.5, th: 1.2, sp: .045, r: .8 }, { rx: 27, ry: 10.2, th: 2.6, sp: .07, r: .95 }, { rx: 49, ry: 19, th: 5.6, sp: .02, r: .6, dim: true } ];
+$('sats').innerHTML = SATS.map((s, i) => `<circle id="s${i}" r="${s.r}" fill="${s.news ? 'var(--accent)' : s.dim ? 'rgba(244,241,234,.45)' : '#f4f1ea'}"/>`).join('') + '<circle id="halo" r="2.6" fill="none" stroke="var(--accent)" stroke-width=".25"/>';
+function tickSats(t) {
+  SATS.forEach((s, i) => { const [x, y] = ell(s.rx, s.ry, s.th + t * s.sp); const c = $('s' + i); c.setAttribute('cx', x); c.setAttribute('cy', y);
+    if (s.news) { const h = $('halo'); h.setAttribute('cx', x); h.setAttribute('cy', y); h.setAttribute('r', 2.2 + .5 * Math.sin(t * 2));
+      const lx = 66, ly = 14; $('lead').setAttribute('points', `${x},${y} ${x + (lx - x) * .35},${ly + 3.2} ${lx - 1.5},${ly + 3.2}`);
+      $('n2').setAttribute('x', lx); $('n2').setAttribute('y', ly); $('n1').setAttribute('x', lx); $('n1').setAttribute('y', ly + 4.3); } });
+}
+let tStart = performance.now();
+(function loop(now) { tickSats((now - tStart) / 1000); requestAnimationFrame(loop); })(performance.now());
+
+function clock() { const d = new Date(); const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  const ds = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+  $('timeA').textContent = t; $('timeB').textContent = t; $('dateA').textContent = ds; $('dateB').textContent = ds.toUpperCase(); }
+setInterval(clock, 1000); clock();
+
+let tids = [];
+function intro() {
+  tids.forEach(clearTimeout); tids = [];
+  screen.classList.remove('s0', 's1', 's2', 'ready'); void screen.offsetWidth;
+  const at = (ms, f) => tids.push(setTimeout(f, ms));
+  at(80, () => screen.classList.add('s0'));                       // hairline orbit draws, a point travels it
+  at(950, () => screen.classList.add('s1'));                      // aperture opens into a glass lens
+  at(2050, () => screen.classList.add('s2'));                     // lens expands to full bleed
+  at(2750, () => { screen.classList.add('ready'); show(0); rotate(); });
+}
+
+function sel(a, b) { $(a).classList.add('sel'); $(b).classList.remove('sel'); }
+$('replay').onclick = intro;
+$('dA').onclick = () => { screen.classList.replace('dirB', 'dirA'); sel('dA', 'dB'); };
+$('dB').onclick = () => { screen.classList.replace('dirA', 'dirB'); sel('dB', 'dA'); };
+$('mac').onclick = () => { screen.classList.remove('ipad'); sel('mac', 'ipad'); sizeVars(); };
+$('ipad').onclick = () => { screen.classList.add('ipad'); sel('ipad', 'mac'); sizeVars(); };
+$('next').onclick = () => { imgIdx = (imgIdx + 1) % IMAGES.length; setImage(imgIdx); };
+
+const PREVIEW = null; // e.g. 'A' or 'B' to skip the intro
+setImage(0); sizeVars();
+if (PREVIEW) { screen.classList.add('s2', 'ready'); if (PREVIEW === 'B') $('dB').click(); show(0); } else intro();
+</script>
+</body></html>
