@@ -144,3 +144,51 @@ reconciliation by change hash. Concurrent writes to the same key surface as `Con
 can edit or pause offline. The anchor's scheduler runs armed tasks deterministically;
 run history is anchor-local SQLite. Draft tasks are shown in plain words
 (`explanation`) and armed by the user.
+
+## Client API (orbit-ffi → Swift)
+
+The Apple app links `OrbitCore.xcframework` built from `crates/orbit-ffi` (UniFFI proc
+macros). The surface is deliberately JSON-centric so Swift mirrors `orbit-core` types
+as `Codable` structs (snake_case keys, enums as snake_case strings, tagged enums as
+`{"type": ...}` / `{"op": ...}` exactly as serde emits them).
+
+```text
+object OrbitClient
+  constructor(data_dir: string) throws        // loads/creates device key + local config replica
+  device_id() -> string
+  is_enrolled() -> bool
+  async join(token: string, device_name: string) throws   // enrolls this device as a `client`
+  async call(method: string, params_json: string) throws -> string   // see below
+  subscribe(patterns: [string], listener: EventListener) -> u64      // returns subscription id
+  unsubscribe(id: u64)
+callback interface EventListener { on_event(event_json: string) }   // orbit_core::Event JSON
+error OrbitFfiError { code: string, message: string }               // code = ErrorCode
+```
+
+`call` methods (the client fans out across nodes and routes anchor methods):
+
+| Method | Result |
+|---|---|
+| `nodes.list` | `[NodeView]` |
+| `services.list` | `[ServiceState]` (all nodes) |
+| `service.action {service, action}` | `{ok, message}` |
+| `logs.tail {service, lines}` | `[LogLineView]` |
+| `glances.list` | `[Glance]` (all nodes) |
+| `intents.list` | `[IntentDef]` (all nodes, non-internal) |
+| `intent.invoke {name, input}` | intent output JSON (caller = `User`) |
+| `search {query, limit}` | `[SearchHit]` merged and sorted by score |
+| `capture {filename, content_base64, title?, tags?}` | `{task_id}` (→ `paperless.upload`) |
+| `config.get` / `config.edit` / `config.conflicts` / `config.resolve` / `config.history` | as the Rpc methods, but on the local replica (works offline; synced in background) |
+| `config.sync` | `{pulled, pushed}` |
+| everything else (`assistant.*`, `approvals.*`, `tasks.*`, `audit.list`, `models.status`, `push.register`, `enroll.*`) | forwarded as `Rpc` (anchor methods to the anchor) |
+
+```text
+NodeView      { device_id, name, anchor, online, addrs[], os, latency_ms, version, metrics: MetricsView? }
+MetricsView   { node, ts_ms, cpu_pct, mem_used, mem_total, load1, disk_used, disk_total,
+                net_rx_bps, net_tx_bps, uptime_secs, services: [{name, cpu_pct, mem_bytes, net_rx_bps, net_tx_bps}] }
+LogLineView   { service, ts_ms, stream, line }
+```
+
+Synthetic client events delivered to `subscribe` listeners besides node events:
+`metrics.sample` (payload `MetricsView`, every ~2 s per online node),
+`orbit.node.online` / `orbit.node.offline` (payload `{device_id, name}`).
