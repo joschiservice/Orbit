@@ -18,10 +18,10 @@
 pub mod agent;
 pub mod builtins;
 pub mod context;
-pub mod devconfig;
 pub mod gate;
 pub mod handler;
 pub mod mesh;
+pub mod notify;
 pub mod router;
 pub mod rpc;
 pub mod setup;
@@ -33,8 +33,8 @@ pub use gate::BasicGate;
 pub use mesh::{Mesh, NodeStatus};
 pub use router::Router;
 
-/// Re-exported for the CLI and tests (swap to `orbit_config` later).
-pub use devconfig::{enroll, ConfigLog};
+/// Re-exported for the CLI and tests.
+pub use orbit_config::{enroll, ConfigLog};
 
 /// MetricsSample → JSON in the `MetricsView` shape (see ARCHITECTURE.md).
 pub fn metrics_json(m: &orbit_proto::MetricsSample) -> serde_json::Value {

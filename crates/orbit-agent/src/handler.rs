@@ -1,7 +1,6 @@
 //! Serves every `Request` kind of the wire protocol.
 
 use crate::agent::Core;
-use crate::router::trusted_forward;
 use async_trait::async_trait;
 use futures::StreamExt;
 use orbit_core::{Caller, DeviceKind, ErrorCode, IntentCtx, OrbitError, Result};
@@ -215,11 +214,7 @@ impl AgentHandler {
                     caller,
                     approval_id,
                 };
-                let output = if trusted_forward(from_node, &ctx.caller, &ctx.approval_id) {
-                    core.route(&ctx, &i.name, input).await?
-                } else {
-                    core.invoke_entry(ctx, &i.name, input).await?
-                };
+                let output = core.invoke_from_peer(peer, ctx, &i.name, input).await?;
                 ok_send(
                     out,
                     send(response::Kind::IntentResult(orbit_proto::IntentResult {

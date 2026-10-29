@@ -5,7 +5,7 @@ use crate::agent::Core;
 use crate::builtins;
 use async_trait::async_trait;
 use orbit_core::{
-    Caller, EventDef, IntentCtx, IntentDef, IntentInvoker, OrbitError, Permission, Result, Tier,
+    EventDef, IntentCtx, IntentDef, IntentInvoker, OrbitError, Permission, Result, Tier,
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, Weak};
@@ -122,9 +122,22 @@ impl Core {
         name: &str,
         input: Value,
     ) -> Result<Value> {
-        let def = self.find_def(name).ok_or_else(|| {
-            OrbitError::not_found(format!("no reachable node serves intent {name}"))
-        })?;
+        let def = match self.find_def(name) {
+            Some(d) => d,
+            None => {
+                // Peers' adapters may have changed since we cached their intents.
+                crate::mesh::refresh_all_intents(self).await;
+                if name.starts_with("llm.") && self.find_def(name).is_none() {
+                    // No model node online: callers (assistant, fuzzy checks) wait and retry.
+                    return Err(OrbitError::unavailable(format!(
+                        "no online node serves {name} (is the LM Studio node online?)"
+                    )));
+                }
+                self.find_def(name).ok_or_else(|| {
+                    OrbitError::not_found(format!("no reachable node serves intent {name}"))
+                })?
+            }
+        };
         let gate = self.gate();
         if let Err(e) = gate.authorize(&ctx, &def, &input).await {
             let r = Err(e);
@@ -147,12 +160,17 @@ impl Core {
         if let Some(r) = self.invoke_local(ctx, name, input.clone()).await {
             return r;
         }
-        for (node, defs, _) in self.mesh.online_intents() {
-            if defs.iter().any(|d| d.name == name) {
-                let conn = self.mesh.conn(&node).await?;
-                return conn
-                    .invoke_intent(name, &input, &ctx.caller, ctx.approval_id.as_deref())
-                    .await;
+        for attempt in 0..2 {
+            for (node, defs, _) in self.mesh.online_intents() {
+                if defs.iter().any(|d| d.name == name) {
+                    let conn = self.mesh.conn(&node).await?;
+                    return conn
+                        .invoke_intent(name, &input, &ctx.caller, ctx.approval_id.as_deref())
+                        .await;
+                }
+            }
+            if attempt == 0 {
+                crate::mesh::refresh_all_intents(self).await;
             }
         }
         Err(OrbitError::unavailable(format!(
@@ -262,7 +280,13 @@ impl Core {
         let tier: Option<Tier> = input
             .get("tier")
             .and_then(|t| serde_json::from_value(t.clone()).ok());
-        match self.pick_llm_node(tier).await {
+        let mut picked = self.pick_llm_node(tier).await;
+        if picked.is_none() {
+            crate::mesh::refresh_all_intents(self).await;
+            self.llm_cache.lock().unwrap().clear();
+            picked = self.pick_llm_node(tier).await;
+        }
+        match picked {
             Some((node, _)) => self.invoke_on(&node, ctx, "llm.chat", input).await,
             None => Err(OrbitError::unavailable(match tier {
                 Some(t) => format!(
@@ -300,19 +324,116 @@ impl Core {
     }
 }
 
-/// Should a call arriving over the network skip the gate? Calls forwarded by another
-/// node that carry an approval id or a non-automated caller were checked on entry.
-pub(crate) fn trusted_forward(
+/// How a network `InvokeIntent` is handled on the receiving node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entry {
+    /// Already authorized upstream: route without the gate.
+    Trusted,
+    /// This node is the entry point: permission gate, route, audit.
+    Gate,
+    /// Automated caller entering a non-anchor node: the anchor (which holds approvals,
+    /// grants and the audit log) authorizes and routes it.
+    ToAnchor,
+}
+
+/// Forwarding rules (see ARCHITECTURE.md "Intent routing"):
+/// 1. calls forwarded by the anchor are trusted (it gated them);
+/// 2. the anchor gates everything else it receives;
+/// 3. a non-anchor forwards automated callers from clients/CLI to the anchor;
+/// 4. calls forwarded by another node with a non-automated caller or an approval id
+///    are trusted; anything else is gated here.
+pub(crate) fn entry_policy(
+    self_anchor: bool,
+    from_anchor: bool,
     from_node: bool,
-    caller: &Caller,
-    approval_id: &Option<String>,
-) -> bool {
-    from_node && (approval_id.is_some() || !caller.is_automated())
+    automated: bool,
+    has_approval: bool,
+    anchor_available: bool,
+) -> Entry {
+    if from_anchor {
+        Entry::Trusted
+    } else if self_anchor {
+        Entry::Gate
+    } else if automated && !from_node && anchor_available {
+        Entry::ToAnchor
+    } else if from_node && (has_approval || !automated) {
+        Entry::Trusted
+    } else {
+        Entry::Gate
+    }
+}
+
+impl Core {
+    /// Handle an intent call that arrived over the network (see [`entry_policy`]).
+    pub(crate) async fn invoke_from_peer(
+        &self,
+        peer: &orbit_net::PeerInfo,
+        ctx: IntentCtx,
+        name: &str,
+        input: Value,
+    ) -> Result<Value> {
+        let from_node = self.peer_is_node(peer);
+        let cfg = self.config.snapshot();
+        let from_anchor = from_node
+            && cfg
+                .anchor()
+                .map(|(id, _)| id == &peer.device_id.0)
+                .unwrap_or(false);
+        let self_anchor = self.is_anchor();
+        let automated = ctx.caller.is_automated();
+        let anchor_available = !self_anchor
+            && self
+                .mesh
+                .anchor_name()
+                .map(|n| self.mesh.is_online(&n))
+                .unwrap_or(false);
+        match entry_policy(
+            self_anchor,
+            from_anchor,
+            from_node,
+            automated,
+            ctx.approval_id.is_some(),
+            anchor_available,
+        ) {
+            Entry::Trusted => self.route(&ctx, name, input).await,
+            Entry::Gate => self.invoke_entry(ctx, name, input).await,
+            Entry::ToAnchor => {
+                let conn = self.mesh.anchor_conn().await?;
+                conn.invoke_intent(name, &input, &ctx.caller, ctx.approval_id.as_deref())
+                    .await
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entry_rules() {
+        use Entry::*;
+        // (self_anchor, from_anchor, from_node, automated, approval, anchor_available)
+        assert_eq!(entry_policy(false, true, true, true, false, true), Trusted);
+        assert_eq!(entry_policy(true, false, true, true, true, false), Gate);
+        assert_eq!(entry_policy(true, false, false, false, false, false), Gate);
+        assert_eq!(
+            entry_policy(false, false, false, true, false, true),
+            ToAnchor
+        );
+        assert_eq!(
+            entry_policy(false, false, false, true, true, true),
+            ToAnchor
+        );
+        assert_eq!(entry_policy(false, false, false, true, false, false), Gate);
+        assert_eq!(
+            entry_policy(false, false, true, false, false, true),
+            Trusted
+        );
+        assert_eq!(entry_policy(false, false, true, true, true, true), Trusted);
+        assert_eq!(entry_policy(false, false, true, true, false, true), Gate);
+        assert_eq!(entry_policy(false, false, false, false, false, true), Gate);
+    }
     #[test]
     fn tiers() {
         let s = json!({"quick": {"loaded": true, "model": "a"}, "work": {"loaded": false}});

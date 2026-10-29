@@ -1,11 +1,13 @@
 //! Node bootstrap shared by the CLI (`orbit init`, `orbit join`) and tests.
 
-use crate::devconfig::enroll::JoinToken;
-use crate::devconfig::ConfigLog;
 use crate::transport;
 use anyhow::Context;
+use orbit_config::enroll::JoinToken;
+use orbit_config::ConfigLog;
 use orbit_core::paths::{AgentSettings, Paths};
-use orbit_core::{ConfigStore, Device, DeviceId, DeviceKey, DeviceKind};
+use orbit_core::{
+    AdapterConfig, ConfigEdit, ConfigStore, Device, DeviceId, DeviceKey, DeviceKind, EditOp,
+};
 use orbit_net::OrbitClient;
 use serde_json::json;
 
@@ -55,7 +57,10 @@ pub fn init(paths: &Paths, opts: &NodeOptions) -> anyhow::Result<AgentSettings> 
         enrolled_at: orbit_core::now_ms(),
         ..Default::default()
     };
-    ConfigLog::create(&paths.config_dir(), device, &owner, me)?;
+    let log = ConfigLog::create(&paths.config_dir(), device, &owner, me)?;
+    if settings.anchor {
+        add_web_adapter(&log, &settings.node_name)?;
+    }
     settings.save(&paths.agent_toml())?;
     Ok(settings)
 }
@@ -104,9 +109,34 @@ pub async fn join(paths: &Paths, token: &str, opts: &NodeOptions) -> anyhow::Res
             rep.reasons
         );
     }
+    if settings.anchor && t.kind == DeviceKind::Node {
+        add_web_adapter(&log, &settings.node_name)?;
+        // Push the edit while we still hold a connection (the agent syncs later anyway).
+        let missing = log.missing_for(&[]);
+        let _ = conn.config_push(missing).await;
+    }
     conn.close();
     if t.kind == DeviceKind::Node {
         settings.save(&paths.agent_toml())?;
     }
     Ok(settings)
+}
+
+/// `adapters.web = {kind: "web", node: <anchor>}`: the built-in web adapter (no service)
+/// runs on the anchor.
+pub fn add_web_adapter(log: &ConfigLog, node: &str) -> anyhow::Result<()> {
+    let ac = AdapterConfig {
+        kind: "web".into(),
+        service: String::new(),
+        node: node.to_string(),
+        settings: json!({}),
+    };
+    log.edit(ConfigEdit {
+        ops: vec![EditOp::Set {
+            path: vec!["adapters".into(), "web".into()],
+            value: serde_json::to_value(&ac)?,
+        }],
+        message: format!("web adapter on {node}"),
+    })
+    .map_err(|e| anyhow::anyhow!("adding web adapter: {e}"))
 }

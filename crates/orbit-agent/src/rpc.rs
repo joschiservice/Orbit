@@ -1,8 +1,8 @@
 //! JSON RPC methods (see ARCHITECTURE.md "Rpc methods") plus the pluggable registry.
 
 use crate::agent::Core;
-use crate::devconfig::enroll::{self, JoinToken};
 use crate::mesh::NodeStatus;
+use orbit_config::enroll::{self, JoinToken};
 use orbit_core::{
     ConfigEdit, Device, DeviceId, DeviceKind, EditOp, ErrorCode, OrbitError, Result, RpcCtx,
     SearchHit,
@@ -215,6 +215,26 @@ impl Core {
                 Ok(json!({}))
             }
             "models.status" => Ok(self.models_status().await),
+            // Store the APNs .p8 key in this node's secrets.toml (sent to the anchor
+            // by `orbit push configure`).
+            "push.set_key" => {
+                let pem = params_v
+                    .get("pem")
+                    .and_then(Value::as_str)
+                    .filter(|p| p.contains("PRIVATE KEY"))
+                    .ok_or_else(|| {
+                        OrbitError::invalid("missing or invalid `pem` (.p8 contents)")
+                    })?;
+                let name = params_v
+                    .get("secret")
+                    .and_then(Value::as_str)
+                    .unwrap_or("apns_key");
+                let path = self.paths.secrets_toml();
+                let mut secrets = orbit_core::paths::Secrets::load(&path)?;
+                secrets.insert(name, pem);
+                secrets.save(&path)?;
+                Ok(json!({ "secret": name, "node": self.node_name }))
+            }
             _ => self.rpc_registry(peer, from_node, method, params_v).await,
         }
     }

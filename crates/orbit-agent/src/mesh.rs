@@ -270,6 +270,14 @@ pub(crate) async fn run(core: Arc<Core>) {
                 if r.is_err() { return; }
                 let cfg = cfg_rx.borrow_and_update().clone();
                 core.mesh.update_peers(&cfg);
+                // Adapters on peers may have changed: refresh their intents shortly.
+                {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                        refresh_all_intents(&core).await;
+                    });
+                }
                 // Push local edits (and merges) right away.
                 for e in core.mesh.entries().into_iter().filter(|e| e.online()) {
                     let core = core.clone();
@@ -341,6 +349,22 @@ async fn connect_peer(core: Arc<Core>, e: Arc<PeerEntry>) {
             e.connecting.store(false, Ordering::SeqCst);
         }
     }
+}
+
+/// Re-fetch the intent lists of all online peers (concurrently).
+pub(crate) async fn refresh_all_intents(core: &Core) {
+    let entries: Vec<_> = core
+        .mesh
+        .entries()
+        .into_iter()
+        .filter(|e| e.online())
+        .collect();
+    futures::future::join_all(entries.iter().map(|e| async move {
+        if let Some(c) = e.peer.current() {
+            refresh_intents(core, e, &c).await;
+        }
+    }))
+    .await;
 }
 
 pub(crate) async fn refresh_intents(_core: &Core, e: &PeerEntry, conn: &NodeConn) {

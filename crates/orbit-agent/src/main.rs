@@ -34,7 +34,7 @@ async fn main() -> anyhow::Result<()> {
             other => anyhow::bail!("unknown argument {other}"),
         }
     }
-    let agent = Agent::builder(paths).start().await?;
+    let agent = Agent::standard(paths).start().await?;
     agent.run_until_signal().await;
     Ok(())
 }

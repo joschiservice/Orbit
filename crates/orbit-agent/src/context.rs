@@ -29,6 +29,8 @@ pub struct AgentContext {
     pub mesh: Arc<Mesh>,
     /// Cancelled on agent shutdown.
     pub shutdown: CancellationToken,
+    /// The assistant runtime when the agent was built with it.
+    pub assistant: Option<Arc<orbit_assistant::AssistantRuntime>>,
 }
 
 impl AgentContext {

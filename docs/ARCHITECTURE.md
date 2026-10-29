@@ -98,10 +98,32 @@ node with `anchor = true` in config.
 | `tasks.runs` *(anchor)* | `{id, limit}` → `[TaskRun]` |
 | `audit.list` *(anchor)* | `{limit, before_id?}` → `[AuditEntry]` |
 | `models.status` | `{}` → `{quick:{available,node,model}, work:{...}}` |
+| `push.set_key` | `{pem, secret?}` → `{secret, node}` (stores the APNs `.p8` in this node's `secrets.toml`; sent to the anchor by `orbit push configure`) |
+
+Agent extensions (served by every agent, used by the CLI; clients may use them too):
+
+| Method | Params → Result |
+|---|---|
+| `mesh.status` (alias `nodes.list`) | `{}` → `[{device_id,name,online,anchor,addrs,version,os,arch,rtt_ms,is_self}]` as seen by this node |
+| `intents.list` | `{}` → `{intents:[IntentDef], events:[EventDef]}`: this node's plus every online peer's (first wins by name) |
+| `metrics.history` | `{since_ms?, limit?}` → `[MetricsView]` from the node's 24 h SQLite ring (default: last hour) |
+| `config.known` | `{}` → `[hex change hash]` (internal: lets a peer compute what to `ConfigPush`) |
+
+RPC forwarding: a method no local handler serves is forwarded once to the anchor when
+the caller is not another node and this node is not the anchor. The `assistant.*`,
+`tasks.*`, `approvals.*` and `audit.*` handlers are registered on the anchor only, so
+clients (CLI, app) can send them to any node.
 
 Events (subscribe with globs): `orbit.service.state_changed`, `orbit.node.online`,
 `orbit.node.offline`, `paperless.document_added`, `assistant.updated`
 (`{conversation_id, status}`), `approvals.created`, `tasks.run` (`TaskRun`), `config.changed`.
+
+Event relay: the anchor subscribes to every online peer with patterns `["@own", "*"]` and
+re-emits those events on its own bus (`event.node` keeps the origin), so the scheduler
+and clients subscribed to the anchor see events from every node. `@own` is a marker
+pattern that restricts a `Subscribe` stream to events whose `node` is the serving node,
+which prevents relay loops. Peer identity can't be used for this because a node's CLI
+shares the node's device key.
 
 ## Intents
 
@@ -117,18 +139,41 @@ Adapters:
 * `paperless.tag_document {id, tags}` (write), `paperless.list_tags` (read), `paperless.delete_document {id}` (destructive)
 * event `paperless.document_added {id,title,url,created,correspondent,tags,content_excerpt}`
 * `lmstudio.status`, `lmstudio.list_models` (read), `lmstudio.load_model|unload_model {model}` (write)
-* `llm.chat` (internal, read): `ChatRequest` → `ChatResponse`; `llm.status` (internal) → `{quick:{loaded,model}, work:{...}}`
+* `llm.chat` (internal, read): `ChatRequest` → `ChatResponse`; `llm.status` (internal) → `{quick:{available,model,loaded}, work:{...}}`
 * `web.fetch {url, selector?}` → `{url,status,title,text,region_text,hash,fetched_ms,cached}` (read; ≤1 fetch per URL / 15 min, robots.txt respected; serves cache inside the window)
 
 Intent routing: `IntentInvoker::invoke` resolves the intent name to the node(s) that
 list it (cached `ListIntents` from each online peer, refreshed on connect and every 60 s),
-prefers the local node, then any online node. `llm.chat` with a tier routes to an online
-node whose `llm.status` reports that tier available; none online → `ErrorCode::Unavailable`
+prefers the local node, then any online node. A miss refreshes the peers' lists once
+before failing, and peers' lists are also refreshed shortly after every config change
+(adapters may have been added). `llm.chat` with a tier routes to an online node (local
+first) whose `llm.status` reports `<tier>.available` (falling back to `loaded`), cached
+10 s per node; none → `ErrorCode::Unavailable`, also when no node serves `llm.*` at all
 (fuzzy checks then wait and the task shows "waiting for model").
+
+Network `InvokeIntent` handling on the receiving node (`orbit-agent/src/router.rs`,
+`entry_policy`):
+
+1. forwarded by the anchor → trusted (the anchor gated it);
+2. this node is the anchor → permission gate, route, audit;
+3. automated caller (`Assistant`/`Task`/`Mcp`) from a client or CLI on a non-anchor →
+   forwarded to the anchor, which holds approvals, grants and the audit log (falls back
+   to the local gate if the anchor is offline);
+4. forwarded by another node with a non-automated caller or an approval id → trusted;
+   otherwise gated here.
+
+For callers that are not nodes, the server overwrites `device` in `User`/`Mcp`/`Assistant`
+callers with the TLS peer and downgrades a claimed `System` caller to `User`.
 
 ## Permissions
 
-See `PermissionGate` in `orbit-core/src/traits.rs`. Enforced on the entry node.
+See `PermissionGate` in `orbit-core/src/traits.rs`. Enforced on the entry node (in practice
+the anchor for automated callers, see above). The agent uses `orbit_assistant`'s gate
+(`AssistantRuntime::gate()`); a denied call is still `record`ed for the audit log.
+
+Agents only ever write leaf fields of their own `devices.<id>` entry (`addrs`, `os`,
+`anchor`, and `push_token`/`push_env` via `push.register`), never `name`/`kind`/
+`enrollment_sig`, so the owner signature stays valid.
 
 ## Config log
 

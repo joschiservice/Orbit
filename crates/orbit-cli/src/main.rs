@@ -77,7 +77,7 @@ enum Cmd {
         #[arg(long, default_value_t = 3600)]
         ttl: u64,
     },
-    /// Join an existing Orbit with a token from `orbit enroll`.
+    /// Join an existing Orbit with a token from `orbit enroll` (or `@file`).
     Join {
         token: String,
         #[arg(long)]
@@ -179,6 +179,16 @@ enum Cmd {
     },
     /// MCP server over stdio exposing intents as tools.
     Mcp,
+    /// Push notifications (APNs) on the anchor.
+    Push {
+        #[command(subcommand)]
+        cmd: PushCmd,
+    },
+    /// Model tiers (LM Studio keys) used by the assistant.
+    Models {
+        #[command(subcommand)]
+        cmd: Option<ModelsCmd>,
+    },
     /// Install orbit-agent as a launchd / systemd service.
     Agent {
         #[command(subcommand)]
@@ -285,6 +295,11 @@ enum ConfigCmd {
         path: String,
         value: String,
     },
+    /// Pick the value for a conflicting path: orbit config resolve push.apns_topic '"x"'
+    Resolve {
+        path: String,
+        value: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -322,6 +337,47 @@ enum ApprovalsCmd {
     },
     Deny {
         id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum PushCmd {
+    /// Store the APNs key on the anchor and the push settings in config.
+    Configure {
+        #[arg(long)]
+        team_id: String,
+        #[arg(long)]
+        key_id: String,
+        /// App bundle id (apns-topic).
+        #[arg(long)]
+        topic: String,
+        /// The AuthKey_XXXX.p8 file.
+        #[arg(long)]
+        key_file: String,
+        /// Secret name for the key on the anchor.
+        #[arg(long, default_value = "apns_key")]
+        secret: String,
+    },
+    /// Send a test notification through the anchor.
+    Test {
+        #[arg(default_value = "Hello from Orbit")]
+        body: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ModelsCmd {
+    /// Which node serves each tier right now.
+    Status,
+    /// Set the LM Studio model keys of the tiers.
+    Set {
+        #[arg(long)]
+        quick: Option<String>,
+        #[arg(long)]
+        work: Option<String>,
+        /// Idle seconds after which the work tier unloads.
+        #[arg(long)]
+        work_idle_secs: Option<u64>,
     },
 }
 
@@ -373,6 +429,10 @@ fn node_options(name: String, a: NodeArgs) -> NodeOptions {
 }
 
 fn parse_json_arg(s: &str) -> Result<Value> {
+    if let Some(p) = s.strip_prefix('@') {
+        let text = std::fs::read_to_string(p).with_context(|| format!("reading {p}"))?;
+        return serde_json::from_str(&text).with_context(|| format!("{p} is not valid JSON"));
+    }
     serde_json::from_str(s).with_context(|| format!("not valid JSON: {s}"))
 }
 
@@ -406,6 +466,14 @@ async fn run(opt: Opt) -> Result<()> {
             println!("Next: start the agent (`orbit-agent` or `orbit agent install`), then `orbit enroll <name>` for other devices.");
         }
         Cmd::Join { token, name, node } => {
+            // `@path` reads the token from a file.
+            let token = match token.strip_prefix('@') {
+                Some(p) => std::fs::read_to_string(p)
+                    .with_context(|| format!("reading {p}"))?
+                    .trim()
+                    .to_string(),
+                None => token,
+            };
             let s = setup::join(
                 &paths,
                 &token,
@@ -581,7 +649,7 @@ async fn run(opt: Opt) -> Result<()> {
                 SecretCmd::Set { name, value } => {
                     secrets.insert(name.clone(), value);
                     secrets.save(&path)?;
-                    println!("saved secret {name} in {} (adapters pick it up when rebuilt / on agent restart)", path.display());
+                    println!("saved secret {name} in {} (the local agent reloads it within a few seconds)", path.display());
                 }
                 SecretCmd::Ls => {
                     let text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -704,6 +772,15 @@ async fn run(opt: Opt) -> Result<()> {
                         .rpc("config.conflicts", json!({}))
                         .await?,
                 ),
+                ConfigCmd::Resolve { path, value } => {
+                    let path: Vec<String> = path.split('.').map(String::from).collect();
+                    let value = serde_json::from_str(&value).unwrap_or(Value::String(value));
+                    cli.local()
+                        .await?
+                        .rpc("config.resolve", json!({ "path": path, "value": value }))
+                        .await?;
+                    println!("resolved");
+                }
                 ConfigCmd::Set { path, value } => {
                     let path: Vec<String> = path.split('.').map(String::from).collect();
                     let value = serde_json::from_str(&value).unwrap_or(Value::String(value));
@@ -867,6 +944,121 @@ async fn run(opt: Opt) -> Result<()> {
             pretty(&r);
         }
         Cmd::Mcp => mcp::serve(cli()?).await?,
+        Cmd::Push { cmd } => {
+            let cli = cli()?;
+            match cmd {
+                PushCmd::Configure {
+                    team_id,
+                    key_id,
+                    topic,
+                    key_file,
+                    secret,
+                } => {
+                    let pem = std::fs::read_to_string(&key_file)
+                        .with_context(|| format!("reading {key_file}"))?;
+                    let anchor = cli.anchor().await?;
+                    let r = anchor
+                        .rpc("push.set_key", json!({ "pem": pem, "secret": secret }))
+                        .await?;
+                    let set = |k: &str, v: &str| EditOp::Set {
+                        path: vec!["push".into(), k.into()],
+                        value: json!(v),
+                    };
+                    edit(
+                        &cli,
+                        vec![
+                            set("apns_team_id", &team_id),
+                            set("apns_key_id", &key_id),
+                            set("apns_topic", &topic),
+                            set("apns_key_secret", &secret),
+                        ],
+                        "configure push".into(),
+                    )
+                    .await?;
+                    println!(
+                        "push configured: key stored as secret `{}` on {}, topic {topic}",
+                        s(&r["secret"]),
+                        s(&r["node"])
+                    );
+                }
+                PushCmd::Test { body } => {
+                    let anchor = cli.anchor().await?;
+                    let input = json!({ "title": "Orbit test", "body": body, "url": "orbit://" });
+                    let r = anchor
+                        .invoke_intent(
+                            "orbit.notify",
+                            &input,
+                            &Caller::User {
+                                device: cli.device_id(),
+                            },
+                            None,
+                        )
+                        .await?;
+                    pretty(&r);
+                }
+            }
+        }
+        Cmd::Models { cmd } => {
+            let cli = cli()?;
+            match cmd.unwrap_or(ModelsCmd::Status) {
+                ModelsCmd::Status => {
+                    let r = cli.target().await?.rpc("models.status", json!({})).await?;
+                    if json_out {
+                        pretty(&r);
+                        return Ok(());
+                    }
+                    let rows = ["quick", "work"]
+                        .iter()
+                        .map(|t| {
+                            let v = &r[*t];
+                            vec![
+                                t.to_string(),
+                                s(&v["model"]),
+                                if v["available"] == true {
+                                    "yes".into()
+                                } else {
+                                    "no".into()
+                                },
+                                s(&v["node"]),
+                            ]
+                        })
+                        .collect();
+                    table(&["TIER", "MODEL", "AVAILABLE", "NODE"], rows);
+                }
+                ModelsCmd::Set {
+                    quick,
+                    work,
+                    work_idle_secs,
+                } => {
+                    let mut ops = vec![];
+                    let path =
+                        |a: &str, b: &str| vec!["models".to_string(), a.to_string(), b.to_string()];
+                    if let Some(q) = quick {
+                        ops.push(EditOp::Set {
+                            path: path("quick", "model"),
+                            value: json!(q),
+                        });
+                    }
+                    if let Some(w) = work {
+                        ops.push(EditOp::Set {
+                            path: path("work", "model"),
+                            value: json!(w),
+                        });
+                    }
+                    if let Some(n) = work_idle_secs {
+                        ops.push(EditOp::Set {
+                            path: vec!["models".into(), "work_idle_unload_secs".into()],
+                            value: json!(n),
+                        });
+                    }
+                    if ops.is_empty() {
+                        bail!("nothing to set: use --quick, --work or --work-idle-secs");
+                    }
+                    edit(&cli, ops, "set models".into()).await?;
+                    println!("ok");
+                }
+            }
+        }
         Cmd::Agent { cmd } => match cmd {
             AgentCmd::Install { bin, print } => install::install(&paths, bin, print)?,
             AgentCmd::Uninstall => install::uninstall()?,
@@ -1294,6 +1486,10 @@ async fn ask(cli: &Cli, text: &str, json_out: bool) -> Result<()> {
                     "Waiting for approval: {} — `orbit approvals` to review.",
                     conv["pending_approvals"]
                 );
+                break;
+            }
+            "waiting_model" => {
+                println!("Waiting for a model (no node has the needed tier available). The assistant continues when one is; check with `orbit rpc assistant.get '{{\"id\":\"{id}\"}}'`.");
                 break;
             }
             _ => {}

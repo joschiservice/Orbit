@@ -2,14 +2,16 @@
 //! (reconcile, metrics, adapters).
 
 use crate::context::AgentContext;
-use crate::devconfig::ConfigLog;
 use crate::gate::BasicGate;
 use crate::handler::AgentHandler;
 use crate::mesh::Mesh;
+use crate::notify::AgentNotifier;
 use crate::router::Router;
 use crate::transport;
 use futures::future::BoxFuture;
 use futures::StreamExt;
+use orbit_assistant::{AssistantDeps, AssistantRuntime};
+use orbit_config::ConfigLog;
 use orbit_core::paths::{AgentSettings, Paths, Secrets};
 use orbit_core::{
     Adapter, AdapterContext, AdapterFactory, ConfigEdit, ConfigStore, Desired, DeviceKey, EditOp,
@@ -18,12 +20,13 @@ use orbit_core::{
 };
 use orbit_net::{OrbitClient, Server};
 use orbit_proto::{LogLine, MetricsSample};
+use orbit_push::LogNotifier;
 use orbit_services::{NodeSampler, ServiceManager};
 use orbit_store::Store;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -45,6 +48,7 @@ type StartHook = Box<dyn FnOnce(AgentContext) -> BoxFuture<'static, ()> + Send>;
 pub struct Agent;
 
 impl Agent {
+    /// Bare agent: built-in intents only, [`BasicGate`], no notifier, no assistant.
     pub fn builder(paths: Paths) -> AgentBuilder {
         AgentBuilder {
             paths,
@@ -54,7 +58,22 @@ impl Agent {
             gate: None,
             notifier: None,
             on_start: vec![],
+            assistant: false,
+            default_notifier: false,
         }
+    }
+
+    /// The production composition: all `orbit_adapters::factories()`, the assistant
+    /// (its gate guards the router; RPCs and scheduler on the anchor) and the default
+    /// notifier (APNs when configured + log).
+    pub fn standard(paths: Paths) -> AgentBuilder {
+        let mut b = Self::builder(paths)
+            .with_assistant()
+            .with_default_notifier();
+        for f in orbit_adapters::factories() {
+            b = b.adapter_factory(f);
+        }
+        b
     }
 }
 
@@ -67,6 +86,8 @@ pub struct AgentBuilder {
     gate: Option<CtxFn<Arc<dyn PermissionGate>>>,
     notifier: Option<CtxFn<Arc<dyn Notifier>>>,
     on_start: Vec<StartHook>,
+    assistant: bool,
+    default_notifier: bool,
 }
 
 impl AgentBuilder {
@@ -111,6 +132,19 @@ impl AgentBuilder {
         f: impl FnOnce(&AgentContext) -> Arc<dyn Notifier> + Send + 'static,
     ) -> Self {
         self.notifier = Some(Box::new(f));
+        self
+    }
+    /// Wire `orbit_assistant::AssistantRuntime`: its gate replaces the router's gate
+    /// (unless `gate()` was set); on the anchor its RPCs are registered and the
+    /// standing-task scheduler runs.
+    pub fn with_assistant(mut self) -> Self {
+        self.assistant = true;
+        self
+    }
+    /// Use [`AgentNotifier`] (APNs when configured, plus an in-memory log) unless
+    /// `notifier()` was set.
+    pub fn with_default_notifier(mut self) -> Self {
+        self.default_notifier = true;
         self
     }
     /// Run a background task once the agent is up (e.g. the scheduler). It should
@@ -186,14 +220,40 @@ impl AgentBuilder {
             llm_cache: Mutex::new(HashMap::new()),
             known_states: Mutex::new(HashMap::new()),
             action_locks: Mutex::new(HashMap::new()),
+            assistant: OnceLock::new(),
+            notification_log: OnceLock::new(),
+            secrets_stamp: Mutex::new(None),
         });
 
         let ctx = core.context();
-        if let Some(f) = self.gate {
-            *core.gate.write().unwrap() = f(&ctx);
-        }
         if let Some(f) = self.notifier {
             *core.notifier.write().unwrap() = Some(f(&ctx));
+        } else if self.default_notifier {
+            let n = Arc::new(AgentNotifier::new(paths.clone(), core.config.clone()));
+            let _ = core.notification_log.set(n.log());
+            *core.notifier.write().unwrap() = Some(n);
+        }
+        let mut scheduler = false;
+        if self.assistant {
+            let rt = AssistantRuntime::new(AssistantDeps {
+                node_name: core.node_name.clone(),
+                invoker: None,
+                config: core.config.clone(),
+                store: core.store.clone(),
+                events: core.events.clone(),
+                notifier: core.notifier(),
+            })?;
+            *core.gate.write().unwrap() = rt.gate();
+            rt.set_invoker(core.router.clone());
+            if core.is_anchor() {
+                core.rpc_handlers.write().unwrap().push(rt.rpc());
+                scheduler = true;
+            }
+            let _ = core.assistant.set(rt);
+        }
+        let ctx = core.context();
+        if let Some(f) = self.gate {
+            *core.gate.write().unwrap() = f(&ctx);
         }
         for f in self.rpc_handlers {
             let h = f(&ctx);
@@ -222,6 +282,12 @@ impl AgentBuilder {
         tasks.push(tokio::spawn(core.clone().reconcile_loop()));
         tasks.push(tokio::spawn(core.clone().metrics_loop()));
         tasks.push(tokio::spawn(crate::mesh::run(core.clone())));
+        if scheduler {
+            if let Some(h) = core.assistant.get().and_then(|rt| rt.start_scheduler()) {
+                tracing::info!("standing-task scheduler started (anchor)");
+                tasks.push(h);
+            }
+        }
         for hook in self.on_start {
             tasks.push(tokio::spawn(hook(core.context())));
         }
@@ -248,6 +314,14 @@ impl RunningAgent {
     }
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
+    }
+    /// The assistant runtime (when built with `with_assistant`).
+    pub fn assistant(&self) -> Option<Arc<AssistantRuntime>> {
+        self.core.assistant.get().cloned()
+    }
+    /// Notifications seen by the default notifier (when built with `with_default_notifier`).
+    pub fn notification_log(&self) -> Option<Arc<LogNotifier>> {
+        self.core.notification_log.get().cloned()
     }
 
     pub async fn shutdown(self) {
@@ -320,6 +394,10 @@ pub struct Core {
     pub(crate) llm_cache: Mutex<HashMap<String, (Instant, Value)>>,
     known_states: Mutex<HashMap<String, RunState>>,
     action_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    pub(crate) assistant: OnceLock<Arc<AssistantRuntime>>,
+    notification_log: OnceLock<Arc<LogNotifier>>,
+    /// secrets.toml modification time last loaded (adapters rebuild on change).
+    secrets_stamp: Mutex<Option<std::time::SystemTime>>,
 }
 
 impl Core {
@@ -340,6 +418,7 @@ impl Core {
             services: self.services.clone(),
             mesh: self.mesh.clone(),
             shutdown: self.shutdown.clone(),
+            assistant: self.assistant.get().cloned(),
         }
     }
 
@@ -672,15 +751,40 @@ impl Core {
 
     async fn adapters_loop(self: Arc<Self>) {
         let mut rx = self.config.watch();
+        let mut tick = tokio::time::interval(Duration::from_secs(3));
+        *self.secrets_stamp.lock().unwrap() = self.secrets_mtime();
         loop {
             tokio::select! {
                 _ = self.shutdown.cancelled() => return,
-                r = rx.changed() => if r.is_err() { return },
+                r = rx.changed() => {
+                    if r.is_err() { return }
+                    let cfg = rx.borrow_and_update().clone();
+                    self.rebuild_adapters(&cfg);
+                    self.emit("config.changed", json!({}));
+                }
+                _ = tick.tick() => {
+                    // `orbit secret set` edits secrets.toml: rebuild adapters with the new values.
+                    let m = self.secrets_mtime();
+                    let changed = {
+                        let mut g = self.secrets_stamp.lock().unwrap();
+                        let c = *g != m;
+                        *g = m;
+                        c
+                    };
+                    if changed {
+                        tracing::info!("secrets.toml changed: rebuilding adapters");
+                        self.adapter_fingerprint.lock().unwrap().clear();
+                        self.rebuild_adapters(&self.config.snapshot());
+                    }
+                }
             }
-            let cfg = rx.borrow_and_update().clone();
-            self.rebuild_adapters(&cfg);
-            self.emit("config.changed", json!({}));
         }
+    }
+
+    fn secrets_mtime(&self) -> Option<std::time::SystemTime> {
+        std::fs::metadata(self.paths.secrets_toml())
+            .and_then(|m| m.modified())
+            .ok()
     }
 
     /// (Re)build adapter instances that run on this node when their config changed.
