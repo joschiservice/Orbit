@@ -79,7 +79,7 @@ orbit ask "which documents from the tax office arrived this year?"
 registers its device token itself):
 
 ```sh
-orbit push configure --team-id ABCDE12345 --key-id XYZ987 --topic dev.orbit.app \
+orbit push configure --team-id ABCDE12345 --key-id XYZ987 --topic dev.orbit.ios \
   --key-file ~/Downloads/AuthKey_XYZ987.p8          # key goes into the anchor's secrets.toml
 orbit push test
 ```
@@ -94,6 +94,59 @@ Writes wait for your approval (`orbit approvals approve <id>` or the app).
   }
 }
 ```
+
+## Apple app (macOS and iOS)
+
+Needs Xcode 27+, XcodeGen (`brew install xcodegen`) and an agent running on the Mac
+(Quickstart step 1). The Mac app is its own enrolled `client` device.
+
+**1. Build the Rust core** (rerun after changing Rust code):
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim   # once
+scripts/build-xcframework.sh       # → apple/OrbitCore.xcframework + Swift bindings
+```
+
+Without this step the app still builds, but runs on a built-in mock backend with
+made-up nodes (Settings shows which backend is active).
+
+**2. Generate the Xcode project and run:**
+
+```sh
+cd apple
+xcodegen generate                  # creates Orbit.xcodeproj (gitignored; rerun after editing project.yml)
+open Orbit.xcodeproj               # scheme "Orbit" → My Mac, ⌘R
+```
+
+Or from the command line, unsigned:
+
+```sh
+xcodebuild -project Orbit.xcodeproj -scheme Orbit -destination 'platform=macOS' \
+  -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build
+open build/dd/Build/Products/Debug/Orbit.app
+```
+
+**3. Enroll the app** (once per device):
+
+```sh
+orbit enroll mac-app --client      # prints a one-time token
+```
+
+In the app, paste the token under **Settings → Join your Orbit**. The app connects to
+your nodes, and Mission Control shows them with live metrics. Its device key and config
+replica live in the app group container, or in `~/Library/Application Support/dev.orbit/`
+for unsigned builds.
+
+**iPhone:** select the `OrbitiOS` scheme and your phone (the phone needs Tailscale).
+Enroll it with `orbit enroll iphone --client`, or create the invite in the Mac app's
+Settings and scan its QR code with the phone. Running on a device, and using push,
+the share extension and the shared app group, all need signing: set `DEVELOPMENT_TEAM`
+in `apple/project.yml` and rerun `xcodegen generate`. The push topic is the iOS bundle
+id, `dev.orbit.ios`.
+
+Development switches (environment variables or launch arguments): `ORBIT_MOCK=1` forces
+the mock backend, `ORBIT_DATA_DIR` uses a different identity/replica directory, and
+`ORBIT_JOIN_TOKEN` + `ORBIT_DEVICE_NAME` enroll automatically on launch.
 
 ## CLI reference
 
