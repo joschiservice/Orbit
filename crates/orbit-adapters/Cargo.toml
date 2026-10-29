@@ -3,6 +3,23 @@ name = "orbit-adapters"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Orbit service adapters: paperless-ngx, LM Studio (llm.chat) and web.fetch"
 
 [dependencies]
 orbit-core.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+base64.workspace = true
+sha2.workspace = true
+hex.workspace = true
+chrono.workspace = true
+url.workspace = true
+reqwest.workspace = true
+scraper = "0.29"
+
+[dev-dependencies]
+wiremock = "0.6"
