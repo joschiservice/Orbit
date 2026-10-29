@@ -88,6 +88,17 @@ WantedBy={wanted}
     )
 }
 
+/// Whether a launchd job is currently loaded (`launchctl print` exits 0).
+fn launchd_loaded(target: &str) -> bool {
+    Command::new("launchctl")
+        .args(["print", target])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 fn run(cmd: &mut Command) -> Result<()> {
     let st = cmd.status().with_context(|| format!("running {cmd:?}"))?;
     if !st.success() {
@@ -120,10 +131,19 @@ pub fn install(paths: &Paths, bin: Option<String>, print: bool) -> Result<()> {
         std::fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(&path, plist)?;
         let domain = format!("gui/{}", uid());
-        let _ = Command::new("launchctl")
-            .args(["bootout", &format!("{domain}/{LAUNCHD_LABEL}")])
-            .stderr(std::process::Stdio::null())
-            .status();
+        let target = format!("{domain}/{LAUNCHD_LABEL}");
+        // Only unload a previous install if one is actually loaded, so real
+        // bootout errors stay visible instead of being expected noise.
+        if launchd_loaded(&target) {
+            run(Command::new("launchctl").args(["bootout", &target]))?;
+            // bootout returns before the job is fully gone; bootstrap would fail with EIO.
+            for _ in 0..50 {
+                if !launchd_loaded(&target) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
         run(Command::new("launchctl")
             .args(["bootstrap", &domain])
             .arg(&path))?;
@@ -172,9 +192,10 @@ pub fn uninstall() -> Result<()> {
             .context("no home dir")?
             .join("Library/LaunchAgents")
             .join(format!("{LAUNCHD_LABEL}.plist"));
-        let _ = Command::new("launchctl")
-            .args(["bootout", &format!("gui/{}/{LAUNCHD_LABEL}", uid())])
-            .status();
+        let target = format!("gui/{}/{LAUNCHD_LABEL}", uid());
+        if launchd_loaded(&target) {
+            run(Command::new("launchctl").args(["bootout", &target]))?;
+        }
         let _ = std::fs::remove_file(&path);
         println!("removed {}", path.display());
     } else {
