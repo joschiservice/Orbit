@@ -148,6 +148,26 @@ public final class OrbitAPI: Sendable {
         return try out.decode()
     }
 
+    // MARK: ambient mode
+
+    /// `ambient.feed` Rpc on the anchor.
+    public func ambientFeed() async throws -> AmbientFeed { try await call("ambient.feed") }
+    /// `nasa.today` intent.
+    public func nasaToday() async throws -> NasaImage { try await invoke("nasa.today").decode() }
+    /// `nasa.rotation {limit?}` intent, newest first.
+    public func nasaRotation(limit: Int? = nil) async throws -> [NasaImage] {
+        var p: [String: JSONValue] = [:]
+        if let limit { p["limit"] = .number(Double(limit)) }
+        let rotation: NasaRotation = try await invoke("nasa.rotation", .object(p)).decode()
+        return rotation.images.filter { !$0.id.isEmpty }
+    }
+    /// `nasa.image {id, max_dim?}` intent (JPEG, downscaled on request).
+    public func nasaImage(id: String, maxDim: Int? = nil) async throws -> NasaImageData {
+        var p: [String: JSONValue] = ["id": .string(id)]
+        if let maxDim { p["max_dim"] = .number(Double(maxDim)) }
+        return try await invoke("nasa.image", .object(p)).decode()
+    }
+
     // MARK: events
 
     /// Typed event stream; cancelling the consuming task unsubscribes.

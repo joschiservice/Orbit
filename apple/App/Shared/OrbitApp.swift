@@ -69,6 +69,11 @@ struct OrbitCommands: Commands {
             Button("Ask Orbit…") { model.screen = .assistant; model.activeConversationID = nil }
                 .keyboardShortcut("j", modifiers: .command)
         }
+        CommandGroup(before: .toolbar) {
+            Button("Enter Ambient Mode") { model.enterAmbient() }
+                .keyboardShortcut("a", modifiers: [.control, .command])
+            Divider()
+        }
         CommandMenu("Go") {
             ForEach(Array(Screen.allCases.enumerated()), id: \.element) { i, s in
                 Button(s.title) { model.screen = s }

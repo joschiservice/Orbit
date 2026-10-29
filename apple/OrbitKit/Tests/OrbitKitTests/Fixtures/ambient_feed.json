@@ -1,0 +1,82 @@
+{
+  "generated_ms": 1761773640000,
+  "items": [
+    {
+      "id": "apr-2c4d",
+      "kind": "approval",
+      "kicker": "Waiting for you",
+      "text": "Tag four receipts from this week as “2026 taxes”?",
+      "ts_ms": 1761773000000,
+      "source": { "service": "paperless", "node": "vps", "task_id": "tag-receipts", "approval_id": "apr-2c4d" },
+      "actions": [
+        { "label": "Approve", "kind": "approve", "approval_id": "apr-2c4d" },
+        { "label": "Not now", "kind": "deny", "approval_id": "apr-2c4d" }
+      ]
+    },
+    {
+      "id": "notif-812",
+      "kind": "notification",
+      "kicker": "Paperless · 20:54",
+      "text": "The letter from the tax office arrived. It’s your 2025 assessment.",
+      "ts_ms": 1761767640000,
+      "source": { "service": "paperless", "node": "vps", "task_id": "tax-notice" },
+      "actions": [
+        { "label": "Open document", "kind": "open_url", "url": "http://100.88.3.17:8000/documents/1291/details" },
+        { "label": "Teleport", "kind": "teleport" }
+      ]
+    },
+    {
+      "id": "upcoming-landlord",
+      "kind": "upcoming",
+      "kicker": "Tomorrow · 08:00",
+      "text": "I’ll check paperless for anything new from your landlord.",
+      "ts_ms": 1761807600000,
+      "source": { "task_id": "landlord-letters" },
+      "actions": [{ "label": "Edit task", "kind": "open_task", "task_id": "landlord-letters" }]
+    },
+    {
+      "id": "status-luma",
+      "kind": "status",
+      "kicker": "Needs attention",
+      "text": "luma is offline, so the assistant is using the quick model on vps.",
+      "ts_ms": 1761773500000,
+      "source": { "node": "luma", "service": null },
+      "actions": []
+    },
+    { "id": "broken", "kind": "notification", "text": 42 },
+    { "kind": "horoscope", "text": "A future item kind with no id.", "ts_ms": 5 },
+    {
+      "id": "fact-webb",
+      "kind": "fact",
+      "kicker": "About this image",
+      "text": "The ridge is the edge of a cavity carved out by radiation from young, hot stars, about 7,600 light-years away.",
+      "ts_ms": 1761773640000,
+      "source": {},
+      "actions": []
+    }
+  ],
+  "status": {
+    "nodes_online": 1,
+    "nodes_total": 2,
+    "approvals_pending": 2,
+    "quick_model_available": true,
+    "nodes": [
+      { "name": "vps", "online": true, "cpu_pct": 31.2, "mem_pct": 48.0 },
+      { "name": "luma", "online": false, "cpu_pct": 0, "mem_pct": 0 }
+    ]
+  },
+  "image": {
+    "id": "apod-2026-10-29",
+    "source": "apod",
+    "date": "2026-10-29",
+    "title": "Cosmic Cliffs, Carina Nebula",
+    "credit": "NASA, ESA, CSA, STScI",
+    "explanation": "This landscape of mountains and valleys is the edge of NGC 3324. It glows in infrared.",
+    "fact": "",
+    "width": 3840,
+    "height": 2223,
+    "bytes": 1934021,
+    "sha256": "5b5b08536d9aefdf828242810b8ed5a9579fdfd5fc85fc6455e988f9576e2d27",
+    "future_field": { "nested": true }
+  }
+}

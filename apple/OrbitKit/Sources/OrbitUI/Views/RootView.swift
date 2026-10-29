@@ -41,6 +41,7 @@ public struct RootView: View {
         })
         .preferredColorScheme(.dark)
         .tint(OrbitTheme.accent)
+        .ambientPresentation()
         .task { model.start() }
     }
 
@@ -92,6 +93,10 @@ public struct RootView: View {
         } detail: {
             detail(model.screen)
                 .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { model.enterAmbient() } label: { Label("Ambient Mode", systemImage: "photo.tv") }
+                            .help("Enter Ambient Mode (⌃⌘A)")
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Button { model.showPalette = true } label: { Label("Command Palette", systemImage: "command") }
                             .keyboardShortcut("k", modifiers: .command)

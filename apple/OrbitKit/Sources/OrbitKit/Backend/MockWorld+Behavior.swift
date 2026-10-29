@@ -191,6 +191,7 @@ extension MockWorld {
                                                            "render": ["type": "boolean", "default": false]], ["url"]),
                       node: "vps", adapter: "web"),
         ]
+        defs += nasaIntents()
         return defs
     }
 

@@ -19,7 +19,8 @@ enum Push {
         #if os(macOS)
         DebugSnapshotHook.schedule()
         #endif
-        guard model.notificationsEnabled else { return }
+        // ORBIT_NO_PUSH_PROMPT=1: skip the permission prompt (simulator screenshots, UI demos).
+        guard model.notificationsEnabled, ProcessInfo.processInfo.environment["ORBIT_NO_PUSH_PROMPT"] != "1" else { return }
         let granted = (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false
         guard granted else { return }
         #if os(macOS)

@@ -60,7 +60,11 @@ let package = Package(
             name: "OrbitUI",
             dependencies: ["OrbitKit"],
             path: "Sources/OrbitUI",
-            resources: [.copy("Topology/Shaders/Topology.metal")]
+            resources: [
+                .copy("Topology/Shaders/Topology.metal"),
+                .copy("Ambient/Shaders/Glass.metal"),
+                .copy("Ambient/Images"),
+            ]
         ),
         .testTarget(
             name: "OrbitKitTests",
