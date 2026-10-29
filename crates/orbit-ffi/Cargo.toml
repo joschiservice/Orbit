@@ -3,6 +3,29 @@ name = "orbit-ffi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "UniFFI bindings of orbit-client for the Apple app (OrbitCore.xcframework)"
+
+[lib]
+name = "orbit_ffi"
+# staticlib → OrbitCore.xcframework; cdylib only feeds `uniffi-bindgen --library` on the host.
+crate-type = ["staticlib", "cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
 
 [dependencies]
 orbit-core.workspace = true
+orbit-client.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uniffi = "0.29"
+
+[dev-dependencies]
+tempfile = "3"
