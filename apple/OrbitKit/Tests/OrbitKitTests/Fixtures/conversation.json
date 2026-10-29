@@ -1,0 +1,13 @@
+{
+  "id": "conv-1",
+  "created_ms": 1761753600000,
+  "updated_ms": 1761753606000,
+  "status": "waiting_approval",
+  "messages": [
+    {"role": "user", "text": "Restart paperless", "ts_ms": 1761753600000, "intent": "", "input": null, "output": null, "links": [], "tier": null},
+    {"role": "step", "text": "Checked status", "ts_ms": 1761753601000, "intent": "orbit.services.list", "input": {}, "output": {"count": 6}, "links": [], "tier": "quick"},
+    {"role": "assistant", "text": "Your bill", "links": [{"title": "Stromrechnung", "url": "http://100.88.3.17:8000/documents/1284/details"}], "tier": "work"}
+  ],
+  "draft_task": {"id": "t1", "title": "T", "request": "r", "explanation": "e", "trigger": {"type": "interval", "every_secs": 3600}, "check": {"intent": "paperless.search", "input": {"query": "x"}, "condition": {"op": "compare", "path": "result.count", "cmp": "gt", "value": 0}}, "fuzzy": {"question": "q", "tier": "work"}, "action": {"type": "notify", "title": "t", "body": "b"}, "end": {"type": "never"}, "state": "draft", "created_ms": 0, "created_by": ""},
+  "pending_approvals": ["apr-1"]
+}

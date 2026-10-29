@@ -1,0 +1,21 @@
+{
+  "nodes": [
+    {"device_id": "vps-id", "name": "vps", "anchor": true, "online": true, "addrs": ["100.88.3.17:7443"], "os": "linux", "latency_ms": 24, "version": "0.1.0",
+     "metrics": {"node": "vps", "ts_ms": 1, "cpu_pct": 12.5, "mem_used": 3650722201, "mem_total": 8589934592, "load1": 0.42, "disk_used": 71000000000, "disk_total": 160000000000, "net_rx_bps": 420000, "net_tx_bps": 260000.5, "uptime_secs": 3542400,
+                 "services": [{"name": "paperless", "cpu_pct": 4.5, "mem_bytes": 1181116006, "net_rx_bps": 150000, "net_tx_bps": 210000}]}},
+    {"device_id": "luma-id", "name": "luma", "anchor": false, "online": false, "addrs": [], "os": "macos", "latency_ms": null, "version": "0.1.0", "metrics": null}
+  ],
+  "services": [{"name": "restic-backup", "node": "vps", "runtime": "systemd", "state": "failed", "desired": "running", "detail": "exit 1", "cpu_pct": 0, "mem_bytes": 0, "since_unix": 1761700000, "health": "failed", "web_ui": "", "adapter": ""},
+               {"name": "future", "state": "hibernating"}],
+  "approval": {"id": "apr-1", "intent": "orbit.service.restart", "input": {"service": "paperless"}, "permission": "write", "summary": "Restart paperless", "caller": "assistant:conv-1", "conversation_id": "conv-1", "state": "pending", "created_ms": 1761753600000},
+  "audit": {"id": 42, "ts_ms": 1761753600000, "caller": "task:watch-hetzner", "intent": "web.fetch", "permission": "read", "input": {"url": "https://status.hetzner.com"}, "outcome": "ok", "node": "vps"},
+  "event": {"id": "e1", "name": "orbit.service.state_changed", "node": "vps", "ts_ms": 1761753600000, "payload": {"name": "paperless", "state": "starting"}},
+  "glance": {"service": "paperless", "adapter": "paperless", "title": "Paperless", "summary": "1,284 documents · 3 in inbox", "metrics": [{"label": "Inbox", "value": "3"}], "level": "ok", "updated_ms": 1},
+  "hit": {"id": "doc-1284", "title": "Stromrechnung", "kind": "document", "score": 0.9, "open_intent": "paperless.get_document", "open_input": {"id": 1284}},
+  "intent": {"name": "paperless.search", "title": "Search documents", "description": "Full-text", "permission": "read", "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}, "output_schema": {}},
+  "run": {"task_id": "watch-hetzner", "ts_ms": 1, "outcome": "no_match", "detail": "hash unchanged"},
+  "change": {"hash": "9a3c", "author": "luma-id", "author_name": "luma", "ts_ms": 1, "message": "genesis"},
+  "models_status": {"quick": {"available": true, "node": "luma", "model": "google/gemma-4-26b-a4b"}, "work": {"available": false, "node": "", "model": "qwen/qwen3.8-27b"}},
+  "edit": {"ops": [{"op": "set", "path": ["services", "paperless", "desired"], "value": "stopped"}, {"op": "delete", "path": ["tasks", "old"]}], "message": "stop paperless"},
+  "error": {"code": "approval_required", "message": "needs approval", "data": {"approval_id": "apr-9"}}
+}

@@ -1,0 +1,20 @@
+{
+  "id": "tag-invoices",
+  "title": "Tag new invoices",
+  "request": "When a new invoice lands, tag it",
+  "explanation": "",
+  "trigger": {
+    "type": "event",
+    "name": "paperless.document_added",
+    "filter": {"op": "or", "any": [
+      {"op": "contains", "path": "event.payload.title", "needle": "Rechnung"},
+      {"op": "not", "cond": {"op": "exists", "path": "event.payload.tags.0"}},
+      {"op": "and", "all": [{"op": "compare", "path": "event.payload.id", "cmp": "gte", "value": 1000}]}
+    ]}
+  },
+  "check": {},
+  "fuzzy": {"question": "Is this an invoice?"},
+  "action": {"type": "ask_first", "intent": "paperless.tag_document", "input": {"id": "{{event.payload.id}}", "tags": ["invoices"]}, "prompt": "Tag it?"},
+  "end": {"type": "on_date", "at_ms": 1767225600000},
+  "state": "draft"
+}

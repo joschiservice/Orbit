@@ -1,0 +1,15 @@
+[
+  {
+    "path": ["services", "uptime-kuma", "desired"],
+    "winner": "stopped",
+    "candidates": [
+      {"value": "stopped", "author": "luma"},
+      {"value": "running", "author": "Joschua's iPhone"}
+    ]
+  },
+  {
+    "path": ["models", "quick", "context"],
+    "winner": 32768,
+    "candidates": [{"value": 32768, "author": "luma"}, {"value": {"nested": [1, 2.5, true, null]}, "author": "vps"}]
+  }
+]

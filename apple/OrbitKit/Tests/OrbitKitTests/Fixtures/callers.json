@@ -1,0 +1,7 @@
+[
+  {"type": "user", "device": "lUmA7cQ2v9X0b3kN8pRfT1sWyZ4eHjM6oAiDgVqLxEu"},
+  {"type": "assistant", "device": "vPs3Hk9QmA2tZx7LcR5nW0yE8fJbU4oGdIiSaK1pVeM", "conversation_id": "conv-1"},
+  {"type": "task", "task_id": "watch-hetzner"},
+  {"type": "mcp", "device": "abc", "client": "claude-desktop"},
+  {"type": "system"}
+]

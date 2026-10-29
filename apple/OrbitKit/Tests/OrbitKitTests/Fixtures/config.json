@@ -1,0 +1,16 @@
+{
+  "owner_key": "lUmA7cQ2v9X0b3kN8pRfT1sWyZ4eHjM6oAiDgVqLxEu",
+  "devices": {
+    "lUmA7cQ2v9X0b3kN8pRfT1sWyZ4eHjM6oAiDgVqLxEu": {"name": "luma", "kind": "node", "addrs": ["100.101.12.4:7443"], "anchor": false, "os": "macos", "enrolled_at": 1, "enrollment_sig": "x", "revoked": false, "revocation_sig": "", "push_token": "", "push_env": ""},
+    "vPs3Hk9Qm_A2tZx7-LcR5nW0yE8fJbU4oGdIiSaK1pVeM": {"name": "vps", "anchor": true, "addrs": ["100.88.3.17:7443"]},
+    "pHoN3": {"name": "iPhone", "kind": "client", "push_token": "abcd", "push_env": "production"}
+  },
+  "services": {
+    "paperless": {"name": "paperless", "node": "vps", "runtime": {"type": "compose", "file": "/srv/p.yml"}, "web_ui": "http://{host}:8000", "adapter": "paperless"}
+  },
+  "adapters": {"paperless": {"kind": "paperless", "service": "paperless", "settings": {"base_url": "http://127.0.0.1:8000", "token_secret": "paperless_token"}}},
+  "models": {"quick": {"model": "google/gemma-4-26b-a4b", "resident": true, "context": 32768}},
+  "tasks": {},
+  "grants": {"g1": {"id": "g1", "intent": "paperless.*", "permission": "write", "created_ms": 5}},
+  "push": {"apns_topic": "dev.orbit.ios"}
+}
