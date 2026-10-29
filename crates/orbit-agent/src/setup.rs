@@ -59,7 +59,7 @@ pub fn init(paths: &Paths, opts: &NodeOptions) -> anyhow::Result<AgentSettings> 
     };
     let log = ConfigLog::create(&paths.config_dir(), device, &owner, me)?;
     if settings.anchor {
-        add_web_adapter(&log, &settings.node_name)?;
+        add_anchor_adapters(&log, &settings.node_name)?;
     }
     settings.save(&paths.agent_toml())?;
     Ok(settings)
@@ -110,7 +110,7 @@ pub async fn join(paths: &Paths, token: &str, opts: &NodeOptions) -> anyhow::Res
         );
     }
     if settings.anchor && t.kind == DeviceKind::Node {
-        add_web_adapter(&log, &settings.node_name)?;
+        add_anchor_adapters(&log, &settings.node_name)?;
         // Push the edit while we still hold a connection (the agent syncs later anyway).
         let missing = log.missing_for(&[]);
         let _ = conn.config_push(missing).await;
@@ -120,6 +120,31 @@ pub async fn join(paths: &Paths, token: &str, opts: &NodeOptions) -> anyhow::Res
         settings.save(&paths.agent_toml())?;
     }
     Ok(settings)
+}
+
+/// The built-in adapters every anchor runs: `web` and `nasa` (ambient-mode photos).
+pub fn add_anchor_adapters(log: &ConfigLog, node: &str) -> anyhow::Result<()> {
+    add_web_adapter(log, node)?;
+    add_nasa_adapter(log, node)
+}
+
+/// `adapters.nasa = {kind: "nasa", node: <anchor>}`: NASA photos for ambient mode
+/// (no service; uses `DEMO_KEY` until `orbit nasa key` sets `api_key_secret`).
+pub fn add_nasa_adapter(log: &ConfigLog, node: &str) -> anyhow::Result<()> {
+    let ac = AdapterConfig {
+        kind: "nasa".into(),
+        service: String::new(),
+        node: node.to_string(),
+        settings: json!({}),
+    };
+    log.edit(ConfigEdit {
+        ops: vec![EditOp::Set {
+            path: vec!["adapters".into(), "nasa".into()],
+            value: serde_json::to_value(&ac)?,
+        }],
+        message: format!("nasa adapter on {node}"),
+    })
+    .map_err(|e| anyhow::anyhow!("adding nasa adapter: {e}"))
 }
 
 /// `adapters.web = {kind: "web", node: <anchor>}`: the built-in web adapter (no service)

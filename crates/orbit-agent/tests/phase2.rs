@@ -450,6 +450,19 @@ async fn phase2_full_stack() {
         "{:?}",
         log_a.recent()
     );
+    // Ambient mode RPCs are anchor-only: B forwards them to A.
+    let history = b.rpc("notifications.list", json!({"limit": 20})).await.unwrap();
+    assert!(
+        history
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["url"].as_str().unwrap_or("").contains(ap_id)),
+        "{history}"
+    );
+    let feed = b.rpc("ambient.feed", json!({})).await.unwrap();
+    assert_eq!(feed["status"]["nodes_total"], 2, "{feed}");
+    assert!(feed["image"].is_null());
     let audit = b.rpc("audit.list", json!({"limit": 50})).await.unwrap();
     assert!(
         audit

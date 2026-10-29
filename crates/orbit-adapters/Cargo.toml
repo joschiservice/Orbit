@@ -3,7 +3,7 @@ name = "orbit-adapters"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Orbit service adapters: paperless-ngx, LM Studio (llm.chat) and web.fetch"
+description = "Orbit service adapters: paperless-ngx, LM Studio (llm.chat), web.fetch and NASA images"
 
 [dependencies]
 orbit-core.workspace = true
@@ -20,6 +20,7 @@ chrono.workspace = true
 url.workspace = true
 reqwest.workspace = true
 scraper = "0.29"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [dev-dependencies]
 wiremock = "0.6"

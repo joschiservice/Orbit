@@ -5,7 +5,8 @@ use crate::context::AgentContext;
 use crate::gate::BasicGate;
 use crate::handler::AgentHandler;
 use crate::mesh::Mesh;
-use crate::notify::AgentNotifier;
+use crate::ambient::AnchorRpc;
+use crate::notify::{AgentNotifier, HistoryNotifier};
 use crate::router::Router;
 use crate::transport;
 use futures::future::BoxFuture;
@@ -180,6 +181,7 @@ impl AgentBuilder {
         let log = Arc::new(ConfigLog::open(&paths.config_dir(), key.clone())?);
         let store = Store::open(&paths.db())?;
         store.migrate("agent", MIGRATIONS)?;
+        store.migrate("notifications", crate::notify::MIGRATIONS)?;
         let services = ServiceManager::new(&settings.docker_host);
         let advertise = transport::advertise_addrs(&settings);
         let client = OrbitClient::new(&key)?;
@@ -233,6 +235,11 @@ impl AgentBuilder {
             let _ = core.notification_log.set(n.log());
             *core.notifier.write().unwrap() = Some(n);
         }
+        // Persist every notification this node sends (notifications.list, ambient.feed).
+        let wrapped = core.notifier().map(|n| {
+            Arc::new(HistoryNotifier::new(n, core.store.clone())) as Arc<dyn Notifier>
+        });
+        *core.notifier.write().unwrap() = wrapped;
         let mut scheduler = false;
         if self.assistant {
             let rt = AssistantRuntime::new(AssistantDeps {
@@ -250,6 +257,12 @@ impl AgentBuilder {
                 scheduler = true;
             }
             let _ = core.assistant.set(rt);
+        }
+        if core.is_anchor() {
+            core.rpc_handlers
+                .write()
+                .unwrap()
+                .push(Arc::new(AnchorRpc::new(Arc::downgrade(&core))));
         }
         let ctx = core.context();
         if let Some(f) = self.gate {
@@ -846,6 +859,7 @@ impl Core {
                 invoker: self.router.clone(),
                 kv: Arc::new(self.store.clone()),
                 config_snapshot: Arc::new(move || config.snapshot()),
+                cache_dir: self.paths.cache_dir(),
             };
             match factory.build(actx) {
                 Ok(a) => {

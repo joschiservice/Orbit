@@ -124,6 +124,16 @@ pub fn next_due(task: &TaskSpec, st: &RunState) -> Option<i64> {
     }
 }
 
+/// [`next_due`] as seen at `now_ms`: a task the scheduler has not seen yet counts from
+/// now, and an overdue run happens now.
+pub fn next_run_after(task: &TaskSpec, st: &RunState, now_ms: i64) -> Option<i64> {
+    let mut st = st.clone();
+    if st.seen_ms == 0 {
+        st.seen_ms = now_ms;
+    }
+    next_due(task, &st).map(|d| d.max(now_ms))
+}
+
 fn page_text(v: &serde_json::Value) -> Option<&str> {
     for k in ["region_text", "text"] {
         if let Some(s) = v.get(k).and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {

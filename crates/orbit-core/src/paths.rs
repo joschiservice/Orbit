@@ -7,6 +7,7 @@
 //! secrets.toml    node-local secrets: name = "value"   (0600)
 //! config/         config log storage (orbit-config)
 //! orbit.db        SQLite: metrics, logs, task runs, audit, approvals, kv
+//! cache/          adapter file caches, one subdirectory per adapter instance
 //! ```
 
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,8 @@ impl Paths {
     pub fn secrets_toml(&self) -> PathBuf { self.home.join("secrets.toml") }
     pub fn config_dir(&self) -> PathBuf { self.home.join("config") }
     pub fn db(&self) -> PathBuf { self.home.join("orbit.db") }
+    /// Adapter file caches (`AdapterContext::cache_dir`).
+    pub fn cache_dir(&self) -> PathBuf { self.home.join("cache") }
     /// Known peers cache for clients (CLI) before/without a full config: addr list.
     pub fn client_toml(&self) -> PathBuf { self.home.join("client.toml") }
 }

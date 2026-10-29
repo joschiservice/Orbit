@@ -30,7 +30,7 @@ here live in `crates/orbit-core` (Rust) and `crates/orbit-proto` (wire).
 | `orbit-net` | QUIC (quinn) server + client, mTLS with ed25519 device certs, `OrbitClient` API. |
 | `orbit-services` | Service control: Docker (bollard), compose, launchd, systemd, command; metrics (sysinfo); logs. |
 | `orbit-config` | Replicated config log: Automerge + ed25519 signed changes, enrollment, conflicts. Implements `ConfigStore`. |
-| `orbit-adapters` | `paperless`, `lmstudio` (also serves `llm.chat`), `web` adapters. Implements `AdapterFactory`. |
+| `orbit-adapters` | `paperless`, `lmstudio` (also serves `llm.chat`), `web`, `nasa` adapters. Implements `AdapterFactory`. |
 | `orbit-assistant` | Assistant (one-off requests), task compiler, scheduler, condition eval, approvals, grants, audit. Implements `PermissionGate`, `RpcHandler`. |
 | `orbit-push` | APNs HTTP/2 client with ES256 JWT. Implements `Notifier`. |
 | `orbit-agent` | Composition: net server, intent router (`IntentInvoker`), reconcile loop, built-in intents, peer mesh, event fan-out. |
@@ -41,7 +41,7 @@ here live in `crates/orbit-core` (Rust) and `crates/orbit-proto` (wire).
 
 `ORBIT_HOME` (default `~/.orbit`, see `orbit_core::paths`): `device.key`, `owner.key`
 (owner's primary device only), `agent.toml` (`AgentSettings`), `secrets.toml`,
-`config/` (config log), `orbit.db`.
+`config/` (config log), `orbit.db`, `cache/` (adapter file caches, `AdapterContext::cache_dir`).
 
 ## Wire protocol
 
@@ -99,6 +99,9 @@ node with `anchor = true` in config.
 | `audit.list` *(anchor)* | `{limit, before_id?}` → `[AuditEntry]` |
 | `models.status` | `{}` → `{quick:{available,node,model}, work:{...}}` |
 | `push.set_key` | `{pem, secret?}` → `{secret, node}` (stores the APNs `.p8` in this node's `secrets.toml`; sent to the anchor by `orbit push configure`) |
+| `nasa.set_key` | `{key, secret?}` → `{secret, node}` (stores an api.nasa.gov key, default secret `nasa_api_key`, in this node's `secrets.toml`; sent to the anchor by `orbit nasa key`, which also sets the adapter's `api_key_secret`) |
+| `notifications.list` *(anchor)* | `{limit, since_ms?}` → `[{id, ts_ms, title, body, url, task_id}]` newest first (see "Ambient mode") |
+| `ambient.feed` *(anchor)* | `{}` → `AmbientFeed` (see "Ambient mode") |
 
 Agent extensions (served by every agent, used by the CLI; clients may use them too):
 
@@ -111,8 +114,8 @@ Agent extensions (served by every agent, used by the CLI; clients may use them t
 
 RPC forwarding: a method no local handler serves is forwarded once to the anchor when
 the caller is not another node and this node is not the anchor. The `assistant.*`,
-`tasks.*`, `approvals.*` and `audit.*` handlers are registered on the anchor only, so
-clients (CLI, app) can send them to any node.
+`tasks.*`, `approvals.*`, `audit.*`, `ambient.feed` and `notifications.list` handlers
+are registered on the anchor only, so clients (CLI, app) can send them to any node.
 
 Events (subscribe with globs): `orbit.service.state_changed`, `orbit.node.online`,
 `orbit.node.offline`, `paperless.document_added`, `assistant.updated`
@@ -252,9 +255,24 @@ Settings: `api_key_secret` (secret name for an api.nasa.gov key; falls back to
 `DEMO_KEY`), `queries` (NASA Image Library search terms for the rotation, default a
 curated list: "webb nebula", "hubble galaxy", "earth from iss", "aurora iss", "mars
 perseverance", "saturn cassini"), `rotation_size` (default 12), `max_dim` (default 3840).
+Also `apod_url` / `library_url` (API base URLs, for tests), `startup_delay_secs`
+(default 60) and `max_download_mb` (default 25).
 Refreshes once a day (APOD + one library pick per day), downloads once, downscales to
 `max_dim`, re-encodes JPEG, keeps `rotation_size` images under `ORBIT_HOME/cache/nasa/`.
 Works offline from the cache. Never more than a handful of requests per day.
+
+Implementation notes (`orbit-adapters/src/nasa.rs`): the cache directory is
+`AdapterContext::cache_dir/<adapter id>` (`cache_dir` = `ORBIT_HOME/cache`). Ids are
+`apod-YYYY-MM-DD` and `lib-<nasa_id>`. Library picks rotate through `queries` by day
+number, skip ids cached or picked before, prefer `~orig` over `~large` (skipping files
+over 25 MB) and landscape images at least 1920 px wide (up to 3 candidates per day).
+Library credit: `photographer`, else `secondary_creator`, else `NASA/<center>`, else
+`NASA`; APOD credit: `copyright`, else `NASA / APOD`. The background loop refreshes at
+startup when the newest image is older than 20 h, then checks hourly; each part (APOD,
+library) runs once per anchor-local calendar day and failed parts retry the next hour.
+`fact` starts as the explanation's first sentence (≤ ~200 chars); after a refresh a
+background job asks `llm.chat` (quick tier, `Caller::System`) once per image and caches
+the answer in `index.json`. `nasa.today` is unavailable until the first image is cached.
 
 ```text
 NasaImage { id, source: "apod"|"library", date: "YYYY-MM-DD", title, credit,
@@ -299,3 +317,25 @@ notifier in SQLite; `url` → `open_url`), armed tasks with their next run in th
 24 h (kind `upcoming`), a `status` item only when something is wrong (node offline,
 model offline), and the image `fact` last. Notification history: `notifications.list
 {limit, since_ms?}` → `[{id, ts_ms, title, body, url, task_id}]`.
+
+Implementation notes (`orbit-agent/src/ambient.rs`):
+
+* Item order: approvals, status, notifications (newest first), upcoming (soonest
+  first), fact. Absent optional fields in `source` and `actions` are omitted, `image`
+  is always present (`null` when missing).
+* `approval`: id `approval:<id>`, kicker "Waiting for you", text the `summary` as a
+  question ("Okay to restart paperless?"), actions `approve`/`deny` with `approval_id`.
+* `notification`: id `notification:<id>`, last 24 h, at most 10; kicker "<task title,
+  else notification title> · HH:MM" ("Orbit · HH:MM" when the body is empty and the
+  title becomes the text); `url` → `open_url`, `task_id` → `open_task`. Approval pushes
+  (`orbit://approvals/…`) are left out since the approval item covers them.
+* `upcoming`: id `upcoming:<task id>`, armed interval/cron tasks due within 24 h (next
+  run as the scheduler computes it), kicker "Today · 08:00" / "Tomorrow · 08:00", text
+  from the task explanation in first person ("I'll check paperless for …").
+* `status`: one per offline node ("kitchen-mini is offline."), and the quick model when
+  an `lmstudio` adapter is configured but `models.status` reports it unavailable.
+* `fact`: id `fact:<image id>`, kicker "About this image", `ts_ms` = image date.
+* `status.nodes[].cpu_pct` / `mem_pct` are 0 when no sample arrives in time.
+* Each source runs concurrently with a 250 ms budget and degrades to empty.
+* Notification history: the anchor's notifier is wrapped so every notification it sends
+  is stored in SQLite (namespace `notifications`) for 30 days.

@@ -77,6 +77,16 @@ pub struct TestContext {
     pub events: EventBus,
     pub config: OrbitConfig,
     pub invoker: Arc<dyn IntentInvoker>,
+    /// `AdapterContext::cache_dir`: a fresh directory under the system temp dir.
+    pub cache_dir: std::path::PathBuf,
+}
+
+/// A unique, not yet created directory under the system temp dir.
+pub fn temp_cache_dir() -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    std::env::temp_dir().join(format!("orbit-adapter-test-{}-{}-{nanos}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)))
 }
 
 impl TestContext {
@@ -90,7 +100,12 @@ impl TestContext {
             events: EventBus::new(),
             config: OrbitConfig::default(),
             invoker: FakeInvoker::new(),
+            cache_dir: temp_cache_dir(),
         }
+    }
+    pub fn invoker(mut self, invoker: Arc<dyn IntentInvoker>) -> Self {
+        self.invoker = invoker;
+        self
     }
     pub fn secret(mut self, name: &str, value: &str) -> Self {
         self.secrets.insert(name, value);
@@ -112,6 +127,7 @@ impl TestContext {
             invoker: self.invoker.clone(),
             kv: self.kv.clone(),
             config_snapshot: Arc::new(move || cfg.clone()),
+            cache_dir: self.cache_dir.clone(),
         }
     }
 }

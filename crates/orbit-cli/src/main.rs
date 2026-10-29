@@ -189,6 +189,13 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<ModelsCmd>,
     },
+    /// The ambient-mode feed from the anchor (what the fullscreen dashboard shows).
+    Ambient,
+    /// NASA images for ambient mode.
+    Nasa {
+        #[command(subcommand)]
+        cmd: NasaCmd,
+    },
     /// Install orbit-agent as a launchd / systemd service.
     Agent {
         #[command(subcommand)]
@@ -259,12 +266,15 @@ struct ServiceAdd {
 
 #[derive(Subcommand)]
 enum AdapterCmd {
+    /// Add an adapter: orbit adapter add nasa --kind nasa --node <anchor>
     Add {
         id: String,
         #[arg(long)]
         kind: String,
         #[arg(long, default_value = "")]
         service: String,
+        /// Node to run on (default: the global --node, else the service's node, else
+        /// the anchor).
         #[arg(long = "on", default_value = "")]
         on: String,
         /// key=value (value parsed as JSON if possible)
@@ -378,6 +388,18 @@ enum ModelsCmd {
         /// Idle seconds after which the work tier unloads.
         #[arg(long)]
         work_idle_secs: Option<u64>,
+    },
+}
+
+#[derive(Subcommand)]
+enum NasaCmd {
+    /// Store an api.nasa.gov key on the anchor and point the nasa adapter at it
+    /// (without one the adapter uses DEMO_KEY).
+    Key {
+        key: String,
+        /// Secret name on the anchor.
+        #[arg(long, default_value = "nasa_api_key")]
+        secret: String,
     },
 }
 
@@ -612,10 +634,15 @@ async fn run(opt: Opt) -> Result<()> {
                                 .unwrap_or_else(|_| Value::String(v.to_string())),
                         );
                     }
+                    let node = if on.is_empty() {
+                        opt.node.clone().unwrap_or_default()
+                    } else {
+                        on
+                    };
                     let ac = AdapterConfig {
                         kind,
                         service,
-                        node: on,
+                        node,
                         settings: Value::Object(map),
                     };
                     edit(
@@ -1059,6 +1086,53 @@ async fn run(opt: Opt) -> Result<()> {
                 }
             }
         }
+        Cmd::Ambient => {
+            let r = cli()?.anchor().await?.rpc("ambient.feed", json!({})).await?;
+            if json_out {
+                pretty(&r);
+            } else {
+                print_ambient(&r);
+            }
+        }
+        Cmd::Nasa { cmd } => match cmd {
+            NasaCmd::Key { key, secret } => {
+                let cli = cli()?;
+                let cfg = cli.config().await?;
+                let ids: Vec<String> = cfg
+                    .adapters
+                    .iter()
+                    .filter(|(_, a)| a.kind == "nasa")
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                if ids.is_empty() {
+                    bail!("no nasa adapter configured: run `orbit adapter add nasa --kind nasa --node <anchor>` first");
+                }
+                let r = cli
+                    .anchor()
+                    .await?
+                    .rpc("nasa.set_key", json!({ "key": key.trim(), "secret": secret }))
+                    .await?;
+                let ops = ids
+                    .iter()
+                    .map(|id| EditOp::Set {
+                        path: vec![
+                            "adapters".into(),
+                            id.clone(),
+                            "settings".into(),
+                            "api_key_secret".into(),
+                        ],
+                        value: json!(secret),
+                    })
+                    .collect();
+                edit(&cli, ops, "set nasa api key secret".into()).await?;
+                println!(
+                    "NASA key stored as secret `{}` on {}; adapter(s) {} use it",
+                    s(&r["secret"]),
+                    s(&r["node"]),
+                    ids.join(", ")
+                );
+            }
+        },
         Cmd::Agent { cmd } => match cmd {
             AgentCmd::Install { bin, print } => install::install(&paths, bin, print)?,
             AgentCmd::Uninstall => install::uninstall()?,
@@ -1129,6 +1203,70 @@ fn service_spec(cli: &Cli, a: ServiceAdd) -> Result<ServiceSpec> {
         description: a.description.unwrap_or_default(),
         icon: String::new(),
     })
+}
+
+fn print_ambient(r: &Value) {
+    let st = &r["status"];
+    println!(
+        "{}/{} nodes online · {} approval(s) pending · quick model {}",
+        st["nodes_online"],
+        st["nodes_total"],
+        st["approvals_pending"],
+        if st["quick_model_available"] == true {
+            "available"
+        } else {
+            "offline"
+        }
+    );
+    for n in st["nodes"].as_array().into_iter().flatten() {
+        if n["online"] == true {
+            println!(
+                "  {:<12} cpu {:>5.1}%  mem {:>5.1}%",
+                s(&n["name"]),
+                n["cpu_pct"].as_f64().unwrap_or(0.0),
+                n["mem_pct"].as_f64().unwrap_or(0.0)
+            );
+        } else {
+            println!("  {:<12} offline", s(&n["name"]));
+        }
+    }
+    let img = &r["image"];
+    if img.is_object() {
+        println!(
+            "\nImage: {} ({}, {}) {}x{} [{}]",
+            s(&img["title"]),
+            s(&img["credit"]),
+            s(&img["date"]),
+            img["width"],
+            img["height"],
+            s(&img["id"])
+        );
+    } else {
+        println!("\nImage: none (no nasa adapter or nothing cached yet)");
+    }
+    let items = r["items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        println!("\nNothing to show.");
+    }
+    for it in items {
+        println!("\n[{}] {}", s(&it["kind"]), s(&it["kicker"]));
+        println!("  {}", s(&it["text"]));
+        let acts: Vec<String> = it["actions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|a| {
+                let target = ["url", "approval_id", "task_id"]
+                    .iter()
+                    .find_map(|k| a[*k].as_str())
+                    .unwrap_or("");
+                format!("{} ({} {})", s(&a["label"]), s(&a["kind"]), target)
+            })
+            .collect();
+        if !acts.is_empty() {
+            println!("  → {}", acts.join(" · "));
+        }
+    }
 }
 
 async fn service_conn(cli: &Cli, service: &str) -> Result<orbit_net::NodeConn> {

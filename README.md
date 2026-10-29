@@ -95,6 +95,29 @@ Writes wait for your approval (`orbit approvals approve <id>` or the app).
 }
 ```
 
+### Ambient mode
+
+A calm fullscreen dashboard in the Mac and iPad app: a NASA photo, the time, and one
+assistant item at a time (approvals waiting for you, today's notifications, what's
+coming up, problems, a fact about the photo). The anchor assembles it in one RPC,
+`ambient.feed` (see docs/ARCHITECTURE.md "Ambient mode").
+
+Photos come from the `nasa` adapter on the anchor (`orbit init/join --anchor` adds it;
+on an existing install run `orbit adapter add nasa --kind nasa --node <anchor>`). Once a
+day it takes NASA's Astronomy Picture of the Day (when it is a still image) and one
+pick from the NASA Image Library, downscales them to 3840 px and keeps a rotation of 12
+under `~/.orbit/cache/nasa/`, so it keeps working offline. Settings (`--setting k=v`):
+`queries` (library search terms, one per day in turn), `rotation_size`, `max_dim`.
+
+It works with NASA's shared `DEMO_KEY`, which is rate limited. A free personal key from
+<https://api.nasa.gov> avoids that:
+
+```sh
+orbit nasa key YOUR_KEY       # stored as secret nasa_api_key on the anchor
+orbit call nasa.refresh       # fetch now instead of waiting for the daily refresh
+orbit ambient                 # what the dashboard shows (--json for the raw feed)
+```
+
 ## Apple app (macOS and iOS)
 
 Needs Xcode 27+, XcodeGen (`brew install xcodegen`) and an agent running on the Mac
@@ -157,7 +180,7 @@ are forwarded, so every command works from any node.
 
 | Command | What it does |
 |---|---|
-| `orbit init --name N [--anchor] [--listen A] [--advertise A] [--transport tailscale\|static]` | First node: owner key, device key, config genesis, agent.toml (the anchor also gets the `web` adapter) |
+| `orbit init --name N [--anchor] [--listen A] [--advertise A] [--transport tailscale\|static]` | First node: owner key, device key, config genesis, agent.toml (the anchor also gets the `web` and `nasa` adapters) |
 | `orbit enroll NAME [--client] [--ttl S]` | Join token (on the node holding owner.key) |
 | `orbit join TOKEN\|@FILE [--name N] [--anchor] …` | Enroll this machine and pull the config |
 | `orbit revoke NAME\|DEVICE_ID` | Revoke a device (owner node) |
@@ -168,7 +191,7 @@ are forwarded, so every command works from any node.
 | `orbit metrics [--node N] [-w]` | Node metrics (stream with `-w`) |
 | `orbit service add NAME --node N (--docker C [--image I --port P --env E --volume V] \| --compose F [--project P --main S] \| --launchd L [--plist P] \| --systemd U [--user] \| --command-start … --command-stop … [--command-status/logs/update …]) [--web-ui URL] [--adapter ID] [--stopped]` | Define a service |
 | `orbit service rm NAME` | Remove a service definition |
-| `orbit adapter add ID --kind paperless\|lmstudio\|web [--service S] [--on NODE] [--setting k=v]…` / `adapter rm ID` | Adapters |
+| `orbit adapter add ID --kind paperless\|lmstudio\|web\|nasa [--service S] [--on NODE \| --node NODE] [--setting k=v]…` / `adapter rm ID` | Adapters |
 | `orbit secret set NAME VALUE` / `secret ls` | Node-local secrets (the agent reloads them automatically) |
 | `orbit intents [--all]` | Reachable intents |
 | `orbit call INTENT ['{json}'\|@file.json]` | Invoke an intent as the user |
@@ -181,6 +204,8 @@ are forwarded, so every command works from any node.
 | `orbit audit [--limit N]` | Audit log |
 | `orbit models [status\|set --quick K --work K --work-idle-secs N]` | Model tiers |
 | `orbit push configure … \| push test` | APNs |
+| `orbit ambient` | The ambient-mode feed (items, status, today's image) |
+| `orbit nasa key KEY [--secret NAME]` | api.nasa.gov key for the `nasa` adapter (stored on the anchor) |
 | `orbit mcp` | MCP server over stdio |
 | `orbit rpc METHOD ['{json}']` | Raw RPC (see docs/ARCHITECTURE.md) |
 | `orbit agent install [--bin P] [--print] \| agent uninstall` | launchd / systemd |

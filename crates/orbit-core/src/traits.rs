@@ -2,7 +2,7 @@
 //!
 //! | Trait            | Implemented by                         | Used by                         |
 //! |------------------|----------------------------------------|---------------------------------|
-//! | `Adapter`        | orbit-adapters (paperless, lmstudio, web) | agent intent router, search  |
+//! | `Adapter`        | orbit-adapters (paperless, lmstudio, web, nasa) | agent intent router, search |
 //! | `IntentInvoker`  | orbit-agent (routes local/remote)      | assistant, scheduler, adapters  |
 //! | `ConfigStore`    | orbit-config (Automerge + ed25519)     | agent, net auth, CLI, FFI       |
 //! | `Notifier`       | orbit-push (APNs)                      | assistant scheduler             |
@@ -37,6 +37,10 @@ pub struct AdapterContext {
     pub kv: Arc<dyn KvStore>,
     /// Current models config (tiers), for the LLM-serving adapter.
     pub config_snapshot: Arc<dyn Fn() -> Arc<OrbitConfig> + Send + Sync>,
+    /// Node-local directory for adapter file caches: `ORBIT_HOME/cache` on an agent
+    /// (see [`crate::paths::Paths::cache_dir`]). Adapters use a subdirectory named after
+    /// their instance id (e.g. `cache/nasa/`) and create it on demand.
+    pub cache_dir: std::path::PathBuf,
 }
 
 #[async_trait]

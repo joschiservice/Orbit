@@ -113,6 +113,13 @@ impl AssistantRuntime {
     pub fn config(&self) -> &Arc<dyn ConfigStore> { &self.config }
     pub(crate) fn db(&self) -> &Db { &self.db }
 
+    /// When the scheduler will next run a time-triggered task (never before `now_ms`;
+    /// `None` for event triggers or an invalid cron). Used by `ambient.feed`.
+    pub async fn next_run_ms(&self, task: &orbit_core::TaskSpec, now_ms: i64) -> Option<i64> {
+        let st = self.db.task_state(&task.id).await.unwrap_or_default();
+        crate::scheduler::next_run_after(task, &st, now_ms)
+    }
+
     /// Spawn the standing-task scheduler (anchor only) and resume interrupted
     /// conversations. Idempotent: returns `None` if already started.
     pub fn start_scheduler(self: &Arc<Self>) -> Option<tokio::task::JoinHandle<()>> {

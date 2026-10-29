@@ -253,6 +253,9 @@ impl Core {
                     match self.notifier() {
                         Some(notifier) => Ok(serde_json::to_value(notifier.notify(n).await?)?),
                         None => {
+                            if let Err(e) = crate::notify::record(&self.store, &n).await {
+                                tracing::warn!("notification history: {e:#}");
+                            }
                             tracing::info!(title = %n.title, body = %n.body, url = %n.url, "notification (no notifier configured)");
                             Ok(serde_json::to_value(NotifyReport::default())?)
                         }

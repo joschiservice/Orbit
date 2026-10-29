@@ -235,6 +235,30 @@ impl Core {
                 secrets.save(&path)?;
                 Ok(json!({ "secret": name, "node": self.node_name }))
             }
+            // Store an api.nasa.gov key in this node's secrets.toml (sent to the anchor
+            // by `orbit nasa key`). The adapter picks it up when secrets.toml changes.
+            "nasa.set_key" => {
+                let key = params_v
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|k| {
+                        !k.is_empty()
+                            && k.len() <= 200
+                            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                    })
+                    .ok_or_else(|| OrbitError::invalid("missing or invalid `key`"))?;
+                let name = params_v
+                    .get("secret")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("nasa_api_key");
+                let path = self.paths.secrets_toml();
+                let mut secrets = orbit_core::paths::Secrets::load(&path)?;
+                secrets.insert(name, key);
+                secrets.save(&path)?;
+                Ok(json!({ "secret": name, "node": self.node_name }))
+            }
             _ => self.rpc_registry(peer, from_node, method, params_v).await,
         }
     }

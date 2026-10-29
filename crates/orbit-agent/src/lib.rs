@@ -16,6 +16,7 @@
 //! ```
 
 pub mod agent;
+pub mod ambient;
 pub mod builtins;
 pub mod context;
 pub mod gate;
@@ -28,6 +29,7 @@ pub mod setup;
 pub mod transport;
 
 pub use agent::{Agent, AgentBuilder, RunningAgent};
+pub use ambient::{AmbientFeed, AmbientItem};
 pub use context::AgentContext;
 pub use gate::BasicGate;
 pub use mesh::{Mesh, NodeStatus};
