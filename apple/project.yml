@@ -1,0 +1,278 @@
+# XcodeGen spec for the Orbit Apple apps. Generate with:
+#
+#   cd apple && xcodegen generate
+#
+# Orbit.xcodeproj is generated (gitignored); edit this file instead.
+#
+# Local command-line builds (no Apple team configured):
+#   xcodebuild -project Orbit.xcodeproj -scheme Orbit -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
+#   xcodebuild -project Orbit.xcodeproj -scheme OrbitiOS -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+# For device builds / push / app groups, set DEVELOPMENT_TEAM below (or in Xcode) and
+# keep automatic signing.
+#
+# ---------------------------------------------------------------------------------
+# Rust core (phase 2): OrbitCore.xcframework + UniFFI Swift bindings
+# ---------------------------------------------------------------------------------
+# The FFI is linked through the OrbitKit Swift package (see OrbitKit/Package.swift):
+#   1. Build the xcframework from crates/orbit-ffi into apple/OrbitCore.xcframework
+#      (contains the static lib + the `orbit_ffiFFI` C module/headers).
+#   2. Put the generated `orbit_ffi.swift` into apple/Generated/OrbitCoreFFI/.
+#   3. In OrbitKit/Package.swift, uncomment the `orbit_ffiFFI` binary target and the
+#      `OrbitCoreFFI` target and add "OrbitCoreFFI" to OrbitKit's dependencies.
+#   4. `xcodegen generate` — `CoreBackend` compiles automatically (`#if canImport(OrbitCoreFFI)`)
+#      and becomes the default backend (ORBIT_MOCK=1 still forces the mock).
+# Alternative (without SPM): link it directly on the app targets:
+#   dependencies:
+#     - framework: OrbitCore.xcframework
+#       embed: false
+# ---------------------------------------------------------------------------------
+
+name: Orbit
+options:
+  bundleIdPrefix: dev.orbit
+  createIntermediateGroups: true
+  developmentLanguage: en
+  deploymentTarget:
+    macOS: "15.0"
+    iOS: "18.0"
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ENABLE_HARDENED_RUNTIME: YES
+    DEAD_CODE_STRIPPING: YES
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
+    GENERATE_INFOPLIST_FILE: NO
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+
+packages:
+  OrbitKit:
+    path: OrbitKit
+
+targets:
+  # ------------------------------------------------------------------ macOS app
+  Orbit:
+    type: application
+    platform: macOS
+    sources:
+      - path: App/Shared
+      - path: App/macOS
+        excludes: ["Info.plist", "*.entitlements"]
+    dependencies:
+      - package: OrbitKit
+        product: OrbitKit
+      - package: OrbitKit
+        product: OrbitUI
+      - sdk: AppIntents.framework
+      - target: OrbitWidgetMac
+    settings:
+      base:
+        PRODUCT_NAME: Orbit
+        PRODUCT_BUNDLE_IDENTIFIER: dev.orbit.mac
+        CODE_SIGN_IDENTITY: "-"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
+    entitlements:
+      path: App/macOS/Orbit.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.files.user-selected.read-only: true
+        com.apple.security.device.audio-input: true
+        com.apple.security.application-groups: [group.dev.orbit]
+        com.apple.developer.aps-environment: development
+    info:
+      path: App/macOS/Info.plist
+      properties:
+        CFBundleDisplayName: Orbit
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSHumanReadableCopyright: "Orbit"
+        NSMicrophoneUsageDescription: Orbit listens only while you hold the talk button, to dictate requests to your assistant.
+        NSSpeechRecognitionUsageDescription: Dictation is transcribed on this Mac; audio never leaves the device.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.orbit.deeplink
+            CFBundleURLSchemes: [orbit]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Document to capture
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf, public.image, public.plain-text, public.data]
+
+  OrbitWidgetMac:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Widget
+        excludes: ["*.entitlements", "Info-iOS.plist", "Info-macOS.plist"]
+    dependencies:
+      - package: OrbitKit
+        product: OrbitKit
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_NAME: OrbitWidget
+        PRODUCT_BUNDLE_IDENTIFIER: dev.orbit.mac.widget
+        CODE_SIGN_IDENTITY: "-"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks"
+    entitlements:
+      path: Widget/OrbitWidgetMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: [group.dev.orbit]
+    info:
+      path: Widget/Info-macOS.plist
+      properties:
+        CFBundleDisplayName: Orbit
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+  # ------------------------------------------------------------------ iOS app
+  OrbitiOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: App/Shared
+    dependencies:
+      - package: OrbitKit
+        product: OrbitKit
+      - package: OrbitKit
+        product: OrbitUI
+      - sdk: AppIntents.framework
+      - target: OrbitShare
+      - target: OrbitWidget
+    settings:
+      base:
+        PRODUCT_NAME: Orbit
+        PRODUCT_MODULE_NAME: Orbit
+        PRODUCT_BUNDLE_IDENTIFIER: dev.orbit.ios
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+    entitlements:
+      path: App/iOS/Orbit.entitlements
+      properties:
+        aps-environment: development
+        com.apple.security.application-groups: [group.dev.orbit]
+    info:
+      path: App/iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Orbit
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: ""
+        UIApplicationSupportsIndirectInputEvents: true
+        UIUserInterfaceStyle: Dark
+        UIBackgroundModes: [remote-notification]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSMicrophoneUsageDescription: Orbit listens only while you hold the talk button, to dictate requests to your assistant.
+        NSSpeechRecognitionUsageDescription: Dictation is transcribed on your iPhone; audio never leaves the device.
+        NSCameraUsageDescription: Scan documents for paperless and join tokens shown as QR codes.
+        NSLocalNetworkUsageDescription: Orbit connects to your own nodes on your network and tailnet.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.orbit.deeplink
+            CFBundleURLSchemes: [orbit]
+
+  OrbitShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Share
+    dependencies:
+      - package: OrbitKit
+        product: OrbitKit
+    settings:
+      base:
+        PRODUCT_NAME: OrbitShare
+        PRODUCT_BUNDLE_IDENTIFIER: dev.orbit.ios.share
+        TARGETED_DEVICE_FAMILY: "1,2"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+    entitlements:
+      path: Share/OrbitShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.dev.orbit]
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: Capture to Orbit
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsMovieWithMaxCount: 0
+              NSExtensionActivationSupportsWebURLWithMaxCount: 0
+
+  OrbitWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+        excludes: ["*.entitlements", "Info-macOS.plist", "Info-iOS.plist"]
+    dependencies:
+      - package: OrbitKit
+        product: OrbitKit
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_NAME: OrbitWidget
+        PRODUCT_BUNDLE_IDENTIFIER: dev.orbit.ios.widget
+        TARGETED_DEVICE_FAMILY: "1,2"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+    entitlements:
+      path: Widget/OrbitWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.dev.orbit]
+    info:
+      path: Widget/Info-iOS.plist
+      properties:
+        CFBundleDisplayName: Orbit
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+schemes:
+  Orbit:
+    build:
+      targets:
+        Orbit: all
+    run:
+      config: Debug
+      environmentVariables:
+        ORBIT_MOCK: "0"
+    test:
+      config: Debug
+  OrbitiOS:
+    build:
+      targets:
+        OrbitiOS: all
+    run:
+      config: Debug

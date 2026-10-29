@@ -1,0 +1,7 @@
+[
+  {"type": "docker", "container": "minimal"},
+  {"type": "compose", "file": "/srv/paperless/docker-compose.yml", "project": "paperless", "main": "webserver"},
+  {"type": "launchd", "label": "dev.orbit.syncthing"},
+  {"type": "systemd", "unit": "caddy.service", "user": true},
+  {"type": "command", "start": "lms server start", "stop": "lms server stop"}
+]

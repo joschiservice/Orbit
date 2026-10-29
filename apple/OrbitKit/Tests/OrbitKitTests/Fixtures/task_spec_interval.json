@@ -1,0 +1,18 @@
+{
+  "id": "watch-hetzner",
+  "title": "Watch Hetzner status page",
+  "request": "Let me know when there's a new incident on the Hetzner status page",
+  "explanation": "Every 15 minutes, fetch the status page and notify you when it changed.",
+  "trigger": {"type": "interval", "every_secs": 900},
+  "check": {
+    "intent": "web.fetch",
+    "input": {"url": "https://status.hetzner.com", "selector": ".incident-list"},
+    "condition": {"op": "changed", "path": "result.hash"}
+  },
+  "fuzzy": null,
+  "action": {"type": "notify", "title": "Hetzner status changed", "body": "{{diff}}", "url": "https://status.hetzner.com"},
+  "end": {"type": "after_first_match"},
+  "state": "armed",
+  "created_ms": 1761753600000,
+  "created_by": "lUmA7cQ2v9X0b3kN8pRfT1sWyZ4eHjM6oAiDgVqLxEu"
+}

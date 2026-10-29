@@ -1,0 +1,11 @@
+{
+  "name": "uptime-kuma",
+  "node": "vps",
+  "runtime": {"type": "docker", "container": "uptime-kuma", "image": "louislam/uptime-kuma:1", "ports": ["3001:3001"], "env": [], "volumes": ["uptime-kuma:/app/data"]},
+  "desired": "stopped",
+  "web_ui": "http://{host}:3001",
+  "adapter": "",
+  "health_url": "",
+  "description": "Status monitoring",
+  "icon": "waveform.path.ecg"
+}

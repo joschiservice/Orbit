@@ -1,0 +1,1 @@
+{"id":"daily","title":"Morning check","request":"","explanation":"","trigger":{"type":"cron","expr":"0 8 * * Mon-Fri"},"check":{"intent":"orbit.services.list","input":{},"condition":null},"action":{"type":"intent","intent":"orbit.notify","input":{"title":"Morning"}},"end":{"type":"never"},"state":"paused"}
