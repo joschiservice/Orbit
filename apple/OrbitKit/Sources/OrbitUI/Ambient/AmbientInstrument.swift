@@ -267,26 +267,19 @@ struct OrbitDial: View {
             if let item = model.currentItem {
                 VStack(alignment: onRight ? .leading : .trailing, spacing: dial.width * 0.009) {
                     MetaText(text: item.kicker, size: kicker, color: accent, opacity: 1)
-                    Text(item.text)
-                        .font(.system(size: max(13, dial.width * 0.027), weight: .medium, design: .rounded))
+                    Text(item.shortLabel)
+                        .font(.system(size: max(13, dial.width * 0.03), weight: .medium, design: .rounded))
                         .foregroundStyle(paper)
                         .multilineTextAlignment(onRight ? .leading : .trailing)
-                        .lineLimit(3)
-                        .lineSpacing(1.5)
+                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    ItemActions(model: model, item: item, metrics: metrics, palette: palette)
-                        .padding(.top, dial.width * 0.004)
                 }
                 .frame(width: labelWidth * u, alignment: onRight ? .leading : .trailing)
                 .offset(x: (onRight ? anchorX + 1.5 : anchorX - 1.5 - labelWidth) * u, y: labelY * u - kicker * 0.72)
                 .id("\(item.id)-\(onRight)")
                 .transition(.opacity)
                 .animation(.easeInOut(duration: 0.8), value: onRight)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(item.kicker). \(item.text)")
-                .accessibilityActions {
-                    ForEach(item.actions, id: \.self) { a in Button(a.label) { model.perform(a, on: item) } }
-                }
+                .accessibilityHidden(true)   // the active timetable row carries the full item
             }
         }
         .frame(width: dial.width, height: dial.height, alignment: .topLeading)
@@ -336,6 +329,11 @@ struct TimetablePanel: View {
                             .font(.system(size: max(10, m.typeW * 0.0122), weight: .regular, design: .rounded))
                             .foregroundStyle(RGB.paper.color.opacity(0.6))
                             .lineLimit(1)
+                        if on && !item.actions.isEmpty || on && model.outcome[item.id] != nil {
+                            ItemActions(model: model, item: item, metrics: m, palette: palette)
+                                .padding(.top, m.typeW * 0.006)
+                                .transition(.opacity)
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -348,6 +346,10 @@ struct TimetablePanel: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(RGB.paper.color.opacity(0.12)).frame(height: 1) }
                 .animation(.easeInOut(duration: 0.6), value: on)
                 .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(AmbientFormat.rowTime(item)). \(item.text). \(AmbientFormat.rowContext(item))")
+                .accessibilityActions {
+                    ForEach(item.actions, id: \.self) { a in Button(a.label) { model.perform(a, on: item) } }
+                }
             }
             Spacer(minLength: m.typeW * 0.01)
             HStack(spacing: 10) {

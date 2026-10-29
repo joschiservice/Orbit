@@ -41,6 +41,20 @@ struct AmbientDecodingTests {
         #expect(img.displayFact == "This landscape of mountains and valleys is the edge of NGC 3324.")
     }
 
+    @Test func shortLabelsForCallouts() throws {
+        #expect(AmbientItem.shortLabel(from: "The bond refund page changed: refunds now take 10 days instead of 30.")
+            == "Bond refund page changed")
+        #expect(AmbientItem.shortLabel(from: "The letter from the tax office arrived. It’s your 2025 assessment.")
+            == "Letter from the tax office…")
+        #expect(AmbientItem.shortLabel(from: "Tag four receipts from this week as “2026 taxes”?") == "Tag four receipts…")
+        #expect(AmbientItem.shortLabel(from: "Backup failed") == "Backup failed")
+        // A label from the feed wins; blank labels are ignored.
+        let labelled = try JSONCoding.decode(AmbientItem.self, from: #"{"text":"Long sentence here, really.","label":"Tax letter arrived"}"#)
+        #expect(labelled.shortLabel == "Tax letter arrived")
+        let blank = try JSONCoding.decode(AmbientItem.self, from: #"{"text":"Backup failed on vps.","label":"  "}"#)
+        #expect(blank.label == nil && blank.shortLabel == "Backup failed on vps")
+    }
+
     @Test func emptyAndMinimalFeedsDecode() throws {
         let empty = try JSONCoding.decode(AmbientFeed.self, from: "{}")
         #expect(empty.items.isEmpty && empty.image == nil && empty.status == AmbientStatus())

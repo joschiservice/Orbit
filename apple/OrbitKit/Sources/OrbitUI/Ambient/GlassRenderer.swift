@@ -85,36 +85,33 @@ struct GlassBackdrop {
     var rect: CGRect
 }
 
-/// Look of the glass for the current photo.
+/// Look of the glass for the current photo. Clear glass: no neutral fill; definition comes
+/// from rim light, caustics and a soft shadow/halo outside the glyphs.
 struct GlassStyle: Hashable {
-    /// Inner tint (adaptive: darker on bright photos, a faint frost on dark ones).
+    /// Palette tint at very low opacity (never grey).
     var tint: RGB
     var tintAmount: Double
-    /// Contact shadow colour (the photo's deep colour) and opacity.
+    /// Shadow/halo colour (the photo's deep colour), contact shadow and halo opacity.
     var shadow: RGB
     var shadowOpacity: Double
-    /// Fresnel rim / caustic colour.
+    var haloOpacity: Double = 0.2
+    /// Rim / caustic colour.
     var rim: RGB
+    /// Brightness gain of the face (clear glass reads slightly brighter than its surroundings).
     var exposure: Double
-    /// Fresnel rim and flat-face sheen strength (raised on very dark photos for legibility).
-    var rimStrength: Double = 0.9
-    var sheen: Double = 0.018
+    var rimStrength: Double = 1.0
+    var caustic: Double = 0.5
 
-    /// Picks tint and exposure from the luminance of the photo behind the clock.
+    /// Adapts the shadow/halo and rim to the luminance of the photo behind the clock.
     static func adaptive(palette: AmbientPalette, backdropLuminance lum: Double) -> GlassStyle {
         let t = min(1, max(0, (lum - 0.06) / 0.42))           // 0 = dark backdrop, 1 = bright
         let t2 = t * t * (3 - 2 * t)
-        let frost = RGB(0.96, 0.96, 0.98)
-        // Mid-dark photos: clear glass with a multiplicative lift (frost reads as plastic). Near-black
-        // photos: a faint accent-tinted frost, a stronger rim and sheen so the digits stay legible.
-        let dark = 1 - min(1, max(0, lum / 0.06))
-        let darkFrost = RGB(1, 1, 1).mix(palette.accent, 0.3)
-        let tint = dark > 0 ? darkFrost : frost.mix(palette.deep, t2)
-        return GlassStyle(tint: tint, tintAmount: 0.3 * t2 * t2 + 0.11 * dark,
-                          shadow: palette.deep.scaled(0.7), shadowOpacity: 0.6 + 0.25 * t2,
-                          rim: RGB(1, 1, 1).mix(palette.accent, 0.2),
-                          exposure: 1.12 - 0.2 * t2,
-                          rimStrength: 0.9 + 0.6 * dark, sheen: 0.018 + 0.05 * dark)
+        return GlassStyle(tint: palette.accent, tintAmount: 0.03 * (1 - t2),
+                          shadow: palette.deep.scaled(0.6), shadowOpacity: 0.32 + 0.18 * t2,
+                          haloOpacity: 0.16 + 0.26 * t2,
+                          rim: RGB(1, 1, 1).mix(palette.accent, 0.15),
+                          exposure: 1.08 - 0.06 * t2,
+                          rimStrength: 1.0 + 0.2 * t2, caustic: 0.9)
     }
 }
 
@@ -212,10 +209,10 @@ final class GlassRenderer {
             deep: SIMD4(Float(style.shadow.r), Float(style.shadow.g), Float(style.shadow.b), Float(style.shadowOpacity)),
             rimColor: SIMD4(Float(style.rim.r), Float(style.rim.g), Float(style.rim.b), Float(style.exposure)),
             // refraction px, normal scale px, specular, rim
-            params: SIMD4(fs * 0.15, fs * 0.05, 1.0, Float(style.rimStrength)),
+            params: SIMD4(fs * 0.2, fs * 0.034, 0.9, Float(style.rimStrength)),
             // dispersion, shadow offset (px), magnify
-            params2: SIMD4(0.16, fs * 0.018, fs * 0.035, 0.07),
-            center: SIMD4(Float(w) / 2, Float(h) / 2, Float(style.sheen), 0),
+            params2: SIMD4(0.18, fs * 0.008, fs * 0.045, 0.05),
+            center: SIMD4(Float(w) / 2, Float(h) / 2, Float(style.haloOpacity), Float(style.caustic)),
             scrimMap: .zero, scrimA: .zero, scrimB: .zero, scrimColor: .zero)
         if let sc = scrim, screen.width > 0, screen.height > 0 {
             u.scrimMap = SIMD4(Float(1 / (scale * screen.width)), Float(1 / (scale * screen.height)),
@@ -304,7 +301,7 @@ final class GlassRenderer {
                 enc.endEncoding()
             }
         }
-        gaussian(coverage, small, sigma: max(1.5, fontPx * 0.028))
+        gaussian(coverage, small, sigma: max(1.2, fontPx * 0.018))
         gaussian(coverage, large, sigma: max(3, fontPx * 0.075))
         cmd.commit()
         cmd.waitUntilCompleted()

@@ -163,13 +163,15 @@ public struct AmbientItem: Codable, Sendable, Hashable, Identifiable {
     public var tsMs: Int64 = 0
     public var source: AmbientSource = .init()
     public var actions: [AmbientAction] = []
+    /// Optional 3–5 word label (not in the contract yet; derived from `text` when absent).
+    public var label: String?
 
-    enum CodingKeys: String, CodingKey { case id, kind, kicker, text, tsMs = "ts_ms", source, actions }
+    enum CodingKeys: String, CodingKey { case id, kind, kicker, text, tsMs = "ts_ms", source, actions, label }
 
     public init(id: String, kind: AmbientItemKind, kicker: String, text: String, tsMs: Int64,
-                source: AmbientSource = .init(), actions: [AmbientAction] = []) {
+                source: AmbientSource = .init(), actions: [AmbientAction] = [], label: String? = nil) {
         self.id = id; self.kind = kind; self.kicker = kicker; self.text = text; self.tsMs = tsMs
-        self.source = source; self.actions = actions
+        self.source = source; self.actions = actions; self.label = label
     }
 
     public init(from decoder: Decoder) throws {
@@ -181,6 +183,27 @@ public struct AmbientItem: Codable, Sendable, Hashable, Identifiable {
         actions = raw.filter { $0.kind != .unknown && !$0.label.isEmpty }
         let id: String = c.lenient(.id, "")
         self.id = id.isEmpty ? "\(kind.rawValue)-\(tsMs)-\(text.prefix(24))" : id
+        label = c.optional(.label).flatMap { (s: String) in s.trimmingCharacters(in: .whitespaces).isEmpty ? nil : s }
+    }
+
+    /// A 3–5 word label for callouts: the feed's `label`, else the first clause of `text`, without a
+    /// leading article, cut cleanly at a word boundary ("Bond refund page changed").
+    public var shortLabel: String { label ?? Self.shortLabel(from: text) }
+
+    public static func shortLabel(from text: String, maxWords: Int = 5) -> String {
+        let breaks = CharacterSet(charactersIn: ".!?;:—–,(")
+        let clause = text.components(separatedBy: breaks).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? text
+        var words = clause.split(whereSeparator: \.isWhitespace).map(String.init)
+        if words.count > 2, ["the", "a", "an"].contains(words[0].lowercased()) {
+            words.removeFirst()
+            words[0] = words[0].prefix(1).uppercased() + words[0].dropFirst()
+        }
+        guard words.count > maxWords else { return words.joined(separator: " ") }
+        var cut = Array(words.prefix(maxWords))
+        let weak: Set<String> = ["the", "a", "an", "of", "to", "for", "from", "with", "in", "on", "at", "as", "and", "or",
+                                 "this", "that", "your", "my", "our", "is", "are", "was", "by"]
+        while cut.count > 2, let last = cut.last, weak.contains(last.lowercased()) { cut.removeLast() }
+        return cut.joined(separator: " ") + "…"
     }
 
     /// The approval this item is about (action or source).
