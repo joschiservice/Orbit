@@ -122,6 +122,7 @@ pub fn install(paths: &Paths, bin: Option<String>, print: bool) -> Result<()> {
         let domain = format!("gui/{}", uid());
         let _ = Command::new("launchctl")
             .args(["bootout", &format!("{domain}/{LAUNCHD_LABEL}")])
+            .stderr(std::process::Stdio::null())
             .status();
         run(Command::new("launchctl")
             .args(["bootstrap", &domain])
