@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  LaunchAgent for a Mac node. Replace USER with your short user name, then:
+    cp deploy/launchd/dev.orbit.agent.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.orbit.agent.plist
+    tail -f ~/.orbit/agent.log
+  `orbit agent install` writes an equivalent plist with the right paths.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.orbit.agent</string>
+  <key>ProgramArguments</key>
+  <array><string>/usr/local/bin/orbit-agent</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>ORBIT_HOME</key><string>/Users/USER/.orbit</string>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>/Users/USER/.orbit/agent.log</string>
+  <key>StandardErrorPath</key><string>/Users/USER/.orbit/agent.log</string>
+</dict>
+</plist>

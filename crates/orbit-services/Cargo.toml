@@ -3,6 +3,23 @@ name = "orbit-services"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Service runtimes (docker, compose, launchd, systemd, command) and node metrics"
 
 [dependencies]
 orbit-core.workspace = true
+orbit-proto.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+bollard = "0.18"
+sysinfo = "0.33"
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full"] }

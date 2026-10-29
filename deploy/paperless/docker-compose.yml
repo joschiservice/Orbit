@@ -1,0 +1,43 @@
+# paperless-ngx with redis and SQLite. Data lives under ~/.orbit-data/paperless.
+#
+#   mkdir -p ~/.orbit-data/paperless/{data,media,consume,export}
+#   PAPERLESS_ADMIN_PASSWORD=change-me docker compose -p paperless -f deploy/paperless/docker-compose.yml up -d
+#
+# Register it with Orbit (on the node that runs it):
+#   orbit service add paperless --node vps --compose $PWD/deploy/paperless/docker-compose.yml \
+#       --project paperless --main webserver --web-ui 'http://{host}:8000'
+name: paperless
+
+services:
+  broker:
+    image: docker.io/library/redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+
+  webserver:
+    image: ghcr.io/paperless-ngx/paperless-ngx:latest
+    restart: unless-stopped
+    depends_on:
+      - broker
+    ports:
+      - "8000:8000"
+    volumes:
+      - ${PAPERLESS_ROOT:-~/.orbit-data/paperless}/data:/usr/src/paperless/data
+      - ${PAPERLESS_ROOT:-~/.orbit-data/paperless}/media:/usr/src/paperless/media
+      - ${PAPERLESS_ROOT:-~/.orbit-data/paperless}/export:/usr/src/paperless/export
+      - ${PAPERLESS_ROOT:-~/.orbit-data/paperless}/consume:/usr/src/paperless/consume
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      # SQLite (default when PAPERLESS_DBHOST is unset) lives in the data volume.
+      PAPERLESS_URL: ${PAPERLESS_URL:-http://localhost:8000}
+      PAPERLESS_TIME_ZONE: ${PAPERLESS_TIME_ZONE:-Europe/Berlin}
+      PAPERLESS_OCR_LANGUAGE: ${PAPERLESS_OCR_LANGUAGE:-deu+eng}
+      PAPERLESS_ADMIN_USER: ${PAPERLESS_ADMIN_USER:-admin}
+      PAPERLESS_ADMIN_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD:-change-me}
+      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET_KEY:-replace-with-a-long-random-string}
+      USERMAP_UID: ${USERMAP_UID:-1000}
+      USERMAP_GID: ${USERMAP_GID:-1000}
+
+volumes:
+  redisdata:

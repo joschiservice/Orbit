@@ -1,0 +1,21 @@
+# System unit for a Linux node (e.g. the VPS anchor).
+#   sudo cp deploy/systemd/orbit-agent.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now orbit-agent
+#   journalctl -u orbit-agent -f
+# `orbit agent install` writes an equivalent unit (user unit when not root).
+[Unit]
+Description=Orbit agent
+After=network-online.target tailscaled.service docker.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/orbit-agent
+Environment=ORBIT_HOME=/var/lib/orbit
+Environment=ORBIT_LOG=info,quinn=warn
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
