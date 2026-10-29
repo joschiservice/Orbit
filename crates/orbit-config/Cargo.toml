@@ -3,6 +3,23 @@ name = "orbit-config"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Replicated, signed Orbit config log (Automerge + ed25519)"
 
 [dependencies]
 orbit-core.workspace = true
+automerge = "0.12"
+anyhow.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ed25519-dalek.workspace = true
+sha2.workspace = true
+base64.workspace = true
+hex.workspace = true
+rand.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
