@@ -3,6 +3,25 @@ name = "orbit-assistant"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Orbit assistant: one-off requests, task compiler, scheduler, conditions, approvals, grants, audit"
 
 [dependencies]
 orbit-core.workspace = true
+orbit-store.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rusqlite.workspace = true
+cron = "0.15"
+chrono-tz = "0.10"
+jsonschema = { version = "0.33", default-features = false }
+
+[dev-dependencies]
+orbit-push.workspace = true
