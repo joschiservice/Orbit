@@ -237,3 +237,65 @@ LogLineView   { service, ts_ms, stream, line }
 Synthetic client events delivered to `subscribe` listeners besides node events:
 `metrics.sample` (payload `MetricsView`, every ~2 s per online node),
 `orbit.node.online` / `orbit.node.offline` (payload `{device_id, name}`).
+
+## Ambient mode (fullscreen dashboard, Mac + iPad)
+
+A calm fullscreen screen: a NASA photo (cached on the anchor), the time, and one
+assistant item at a time in plain sentences. Two layouts share the same data:
+`editorial` (full-bleed photo, sentence bottom-left) and `instrument` (photo blurred into
+a colour field, orbit diagram, today's timetable). The UI accent/scrim colours are
+extracted from the current image on the client.
+
+### `nasa` adapter (kind `nasa`, runs on the anchor; `orbit init/join --anchor` adds it)
+
+Settings: `api_key_secret` (secret name for an api.nasa.gov key; falls back to
+`DEMO_KEY`), `queries` (NASA Image Library search terms for the rotation, default a
+curated list: "webb nebula", "hubble galaxy", "earth from iss", "aurora iss", "mars
+perseverance", "saturn cassini"), `rotation_size` (default 12), `max_dim` (default 3840).
+Refreshes once a day (APOD + one library pick per day), downloads once, downscales to
+`max_dim`, re-encodes JPEG, keeps `rotation_size` images under `ORBIT_HOME/cache/nasa/`.
+Works offline from the cache. Never more than a handful of requests per day.
+
+```text
+NasaImage { id, source: "apod"|"library", date: "YYYY-MM-DD", title, credit,
+            explanation, fact, width, height, bytes, sha256 }
+  // credit: APOD `copyright` or library photographer/center, always non-empty ("NASA" minimum)
+  // fact: one sentence for the "About this image" item (quick tier if available, else the
+  //       first sentence of `explanation`), cached per image
+```
+
+| Intent | Permission | Input → Output |
+|---|---|---|
+| `nasa.today` | read | `{}` → `NasaImage` (today's APOD if it is a still image, else the newest library pick) |
+| `nasa.rotation` | read | `{limit?}` → `{images: [NasaImage]}` newest first |
+| `nasa.image` | read | `{id, max_dim?}` → `{id, mime: "image/jpeg", width, height, content_base64}` (downscaled on request; clients cache by `sha256`) |
+| `nasa.refresh` | write | `{}` → `{added: n}` |
+
+### `ambient.feed` Rpc (anchor)
+
+`{}` → `AmbientFeed`:
+
+```text
+AmbientFeed {
+  generated_ms,
+  items: [AmbientItem],             // ordered by importance; the client rotates through them
+  status: { nodes_online, nodes_total, approvals_pending, quick_model_available,
+            nodes: [{ name, online, cpu_pct, mem_pct }] },
+  image: NasaImage?                 // = nasa.today when the nasa adapter is present
+}
+AmbientItem {
+  id, kind: "approval" | "notification" | "upcoming" | "fact" | "status",
+  kicker,                           // short, e.g. "Paperless · 20:54", "Waiting for you", "Tomorrow · 08:00"
+  text,                             // one or two plain sentences, written for a person
+  ts_ms,                            // when it happened / will happen
+  source: { service?, node?, task_id?, approval_id? },
+  actions: [{ label, kind: "approve" | "deny" | "open_url" | "open_task" | "open_approval", url?, approval_id?, task_id? }]
+}
+```
+
+Sources: pending approvals (kind `approval`, actions approve/deny via `approvals.decide`),
+notifications sent in the last 24 h (kind `notification`, persisted by the anchor's
+notifier in SQLite; `url` → `open_url`), armed tasks with their next run in the next
+24 h (kind `upcoming`), a `status` item only when something is wrong (node offline,
+model offline), and the image `fact` last. Notification history: `notifications.list
+{limit, since_ms?}` → `[{id, ts_ms, title, body, url, task_id}]`.
