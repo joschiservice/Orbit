@@ -1,8 +1,19 @@
 import Foundation
+import os
+
+private let log = Logger(subsystem: "dev.orbit", category: "backend")
 
 /// Shared storage between the app, the share extension and the widget.
 public enum AppGroup {
-    public static let identifier = "group.dev.orbit"
+    /// iOS uses `group.dev.orbit`; macOS sandboxed builds need a team-prefixed group
+    /// (`<TEAMID>.dev.orbit`), which the Mac targets put in Info.plist as `OrbitAppGroup`.
+    public static let identifier: String = {
+        if let id = Bundle.main.object(forInfoDictionaryKey: "OrbitAppGroup") as? String,
+           !id.isEmpty, !id.hasPrefix("dev.") {   // unsigned builds expand the prefix to ""
+            return id
+        }
+        return "group.dev.orbit"
+    }()
 
     /// App group container, or Application Support when the entitlement is missing
     /// (unsigned command-line builds, `swift test`).
@@ -22,7 +33,14 @@ public enum AppGroup {
         if let dir = ProcessInfo.processInfo.environment["ORBIT_DATA_DIR"], !dir.isEmpty {
             return URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true)
         }
-        return containerURL.appendingPathComponent("orbit", isDirectory: true)
+        let shared = containerURL.appendingPathComponent("orbit", isDirectory: true)
+        if (try? FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)) != nil { return shared }
+        // The group container isn't writable (misconfigured app group): keep working from
+        // the app's own storage instead of failing over to the mock. Extensions won't share it.
+        let own = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                   ?? URL(fileURLWithPath: NSTemporaryDirectory())).appendingPathComponent("dev.orbit/orbit", isDirectory: true)
+        log.error("app group \(identifier, privacy: .public) not writable; using \(own.path, privacy: .public)")
+        return own
     }
 
     public static var snapshotURL: URL { containerURL.appendingPathComponent("widget-snapshot.json") }
@@ -66,8 +84,19 @@ public enum BackendFactory {
     public static func make(dataDir: URL = AppGroup.dataDirectory) -> (OrbitBackend, BackendKind) {
         #if canImport(OrbitCoreFFI)
         if !forceMock {
-            do { return (try CoreBackend(dataDir: dataDir), .core) } catch { coreError = "\(error.localizedDescription)" }
+            do {
+                let core = try CoreBackend(dataDir: dataDir)
+                log.notice("backend: core (data dir \(dataDir.path, privacy: .public))")
+                return (core, .core)
+            } catch {
+                coreError = "\(error.localizedDescription)"
+                log.error("backend: core failed, using mock: \(String(describing: error), privacy: .public)")
+            }
+        } else {
+            log.notice("backend: mock (forced by ORBIT_MOCK / --mock)")
         }
+        #else
+        log.notice("backend: mock (OrbitCoreFFI not linked; run scripts/build-xcframework.sh)")
         #endif
         let unenrolled = ProcessInfo.processInfo.environment["ORBIT_MOCK_UNENROLLED"] == "1"
         return (MockBackend(enrolled: !unenrolled), .mock)

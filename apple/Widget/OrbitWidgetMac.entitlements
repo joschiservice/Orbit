@@ -6,7 +6,7 @@
 	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.dev.orbit</string>
+		<string>$(TeamIdentifierPrefix)dev.orbit</string>
 	</array>
 </dict>
 </plist>
