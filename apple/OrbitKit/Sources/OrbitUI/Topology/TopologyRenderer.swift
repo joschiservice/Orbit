@@ -12,7 +12,7 @@ struct TopologyInstance {
     var color: SIMD4<Float>
     var params: SIMD4<Float>
 
-    enum Kind: Float { case orb = 0, arc, satellite, particle, star, line, orbit, select, nebula }
+    enum Kind: Float { case disc = 0, arc, bead, pulse, vignette, line, track, trackGlow, dot, halo }
 
     static func circle(_ kind: Kind, _ c: SIMD2<Float>, r: Float, color: SIMD4<Float>, z: Float = 0, w: Float = 0) -> Self {
         .init(a: c, b: .zero, color: color, params: SIMD4(r, kind.rawValue, z, w))
@@ -62,6 +62,8 @@ struct TopologyCamera {
 /// Renders a `TopologyScene` with one instanced draw call per frame.
 @MainActor
 final class TopologyRenderer: NSObject {
+    /// Graphite background (matches `OrbitTheme.canvas`).
+    static let clearColor = MTLClearColor(red: 0.047, green: 0.051, blue: 0.067, alpha: 1)
     let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
@@ -70,13 +72,15 @@ final class TopologyRenderer: NSObject {
     private let inflight = DispatchSemaphore(value: 3)
     private let capacity = 6000
     private var instances: [TopologyInstance] = []
-    private var stars: [TopologyInstance] = []
     private var lastTime = CACurrentMediaTime()
 
     let scene = TopologyScene()
     var camera = TopologyCamera()
     /// Points reserved on the trailing side (inspector overlay) when centering a selection.
     var trailingInset: Float = 0
+    /// Points covered at the top (status header) and bottom (attention cards); kept clear when fitting.
+    var topInset: Float = 0
+    var bottomInset: Float = 0
     var viewSize = SIMD2<Float>(800, 600)
     var reduceMotion = false {
         didSet { scene.reduceMotion = reduceMotion }
@@ -104,9 +108,9 @@ final class TopologyRenderer: NSObject {
         att.rgbBlendOperation = .add
         att.alphaBlendOperation = .add
         att.sourceRGBBlendFactor = .one
-        att.destinationRGBBlendFactor = .one
+        att.destinationRGBBlendFactor = .oneMinusSourceAlpha
         att.sourceAlphaBlendFactor = .one
-        att.destinationAlphaBlendFactor = .one
+        att.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         pipeline = try device.makeRenderPipelineState(descriptor: desc)
         super.init()
         for _ in 0..<3 {
@@ -114,7 +118,6 @@ final class TopologyRenderer: NSObject {
                 buffers.append(b)
             }
         }
-        makeStars()
     }
 
     private static func library(_ device: MTLDevice) throws -> MTLLibrary {
@@ -126,20 +129,6 @@ final class TopologyRenderer: NSObject {
         let opts = MTLCompileOptions()
         opts.mathMode = .fast
         return try device.makeLibrary(source: source, options: opts)
-    }
-
-    private func makeStars() {
-        var rng = SplitMix(seed: 0x0B17)
-        stars = (0..<260).map { i in
-            let depth = Float.random(in: 0.15...1.0, using: &rng)
-            let warm = Float.random(in: 0...1, using: &rng) < 0.15
-            let color = warm ? SIMD4<Float>(1.0, 0.88, 0.75, 1) : SIMD4<Float>(0.75, 0.85, 1.0, 1)
-            return TopologyInstance(
-                a: SIMD2(Float.random(in: 0...4000, using: &rng), Float.random(in: 0...4000, using: &rng)),
-                b: .zero,
-                color: SIMD4(color.x, color.y, color.z, 0.25 + 0.55 * depth * depth),
-                params: SIMD4(0.6 + depth * 1.3, TopologyInstance.Kind.star.rawValue, Float(i) * 0.618, depth))
-        }
     }
 
     // MARK: coordinate transforms
@@ -163,18 +152,22 @@ final class TopologyRenderer: NSObject {
         }
         let b = scene.bounds()
         let size = simd_max(b.max - b.min, SIMD2(200, 200))
-        let usable = SIMD2(max(200, viewSize.x - trailingInset * 0.6), viewSize.y) * (viewSize.x < 600 ? 0.72 : 0.86)
-        let zoom = min(2.2, max(0.25, min(usable.x / size.x, usable.y / size.y)))
+        let usable = SIMD2(max(200, viewSize.x - trailingInset * 0.6), max(200, viewSize.y - topInset - bottomInset))
+            * (viewSize.x < 600 ? 0.86 : 0.9)
+        let zoom = min(1.6, max(0.25, min(usable.x / size.x, usable.y / size.y)))
         var center = (b.min + b.max) / 2
         center.x += (trailingInset * 0.3) / zoom
+        center.y -= ((topInset - bottomInset) / 2) / zoom
         return (center, zoom)
     }
 
     private func focus(center: SIMD2<Float>, radius: Float) -> (center: SIMD2<Float>, zoom: Float) {
         let usableW = max(220, viewSize.x - trailingInset)
-        let zoom = min(2.4, max(0.4, min(usableW, viewSize.y) * 0.62 / (2 * radius)))
+        let usableH = max(220, viewSize.y - topInset)
+        let zoom = min(2.0, max(0.4, min(usableW, usableH) * 0.8 / (2 * radius)))
         var c = center
         c.x += (trailingInset / 2) / zoom   // keep the cluster centered in the visible area
+        c.y -= (topInset / 2) / zoom
         return (c, zoom)
     }
 
@@ -252,7 +245,7 @@ final class TopologyRenderer: NSObject {
         pass.colorAttachments[0].texture = tex
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0.012, green: 0.018, blue: 0.045, alpha: 1)
+        pass.colorAttachments[0].clearColor = TopologyRenderer.clearColor
         encode(cmd, pass, scale: Float(scale))
         cmd.commit()
         cmd.waitUntilCompleted()
@@ -271,90 +264,101 @@ final class TopologyRenderer: NSObject {
         let zoom = camera.zoom
         let px = 1 / zoom   // one point in world units
         let s = scene
+        let white = TopologyColor.track
 
-        // Background: soft nebula glows + stars.
+        // Background: a soft graphite light behind the content and faint field rings
+        // around the anchor (or first node).
         let b = s.bounds()
         let mid = (b.min + b.max) / 2
-        instances.append(.circle(.nebula, mid + SIMD2(-120, -40), r: 520, color: SIMD4(0.10, 0.12, 0.35, 0.22)))
-        instances.append(.circle(.nebula, mid + SIMD2(220, 80), r: 420, color: SIMD4(0.22, 0.08, 0.30, 0.14)))
-        instances.append(contentsOf: stars)
-
-        // Orbit paths.
-        for n in s.nodes {
-            let orbits = Set(s.sats.filter { $0.node == n.name }.map { Int($0.orbit.target.x) })
-            for o in orbits {
-                let r = s.sats.first { $0.node == n.name && Int($0.orbit.target.x) == o }?.orbit.x ?? Float(o)
-                instances.append(.circle(.orbit, n.pos.value, r: r, color: SIMD4(0.45, 0.6, 1.0, 0.16 + 0.1 * n.selected.x) * n.appear.x))
+        let span = simd_length(b.max - b.min)
+        instances.append(.circle(.vignette, mid, r: max(600, span * 0.75), color: SIMD4(0.10, 0.11, 0.16, 0.9)))
+        if let hub = s.nodes.first(where: \.anchor) ?? s.nodes.first {
+            let base = s.edgeRadius(of: hub.name)
+            for (i, k) in [1.45, 2.2, 3.0].enumerated() {
+                let r = base * Float(k)
+                instances.append(.circle(.track, hub.pos.value, r: r, color: SIMD4(white.x, white.y, white.z, 0.035 - Float(i) * 0.006),
+                                         z: 0.5 * px / r))
             }
         }
 
-        // Edges + traffic particles.
+        // Edges + traffic pulses. Edges attach to the outermost service track.
         for e in s.edges {
             guard let pa = s.position(of: e.a), let pb = s.position(of: e.b) else { continue }
-            let ra = s.radius(of: e.a) + 6, rb = s.radius(of: e.b) + 6
+            let ra = s.edgeRadius(of: e.a), rb = s.edgeRadius(of: e.b)
             let d = pb - pa
             let len = simd_length(d)
             guard len > ra + rb + 4 else { continue }
             let dir = d / len
             let a = pa + dir * ra, bb = pb - dir * rb
-            let t = e.traffic.x
             let online = e.a == TopologyScene.clientID
                 ? (s.nodes.first { $0.name == e.b }?.onlineF.x ?? 0)
                 : min(s.nodes.first { $0.name == e.a }?.onlineF.x ?? 0, s.nodes.first { $0.name == e.b }?.onlineF.x ?? 0)
-            let edgeColor = simd_mix(SIMD4<Float>(0.3, 0.32, 0.4, 1), TopologyColor.edge, SIMD4(repeating: online))
-            instances.append(.line(a, bb, halfWidth: max(0.8, 1.1 * px), color: SIMD4(edgeColor.x, edgeColor.y, edgeColor.z, 0.55),
-                                   intensity: 0.45 + 0.55 * online))
+            let c = TopologyColor.edge
+            instances.append(.line(a, bb, halfWidth: 0.5 * px, color: SIMD4(c.x, c.y, c.z, 0.12 + 0.12 * online), intensity: 1))
             guard !reduceMotion, online > 0.05 else { continue }
+            let t = e.traffic.x
             let segLen = simd_length(bb - a)
-            let normal = SIMD2(-dir.y, dir.x)
-            let maxCount = 22
-            let density = 3 + Int(t * Float(maxCount - 3))
-            let lengthScale = 300 / max(segLen, 60)   // similar on-screen speed regardless of edge length
+            let lengthScale = 220 / max(segLen, 60)   // similar on-screen speed regardless of edge length
+            let count = 1 + Int(t * 2.5)
             for (travel, sign) in [(e.travelFwd, Float(1)), (e.travelBack, Float(-1))] {
-                for i in 0..<density {
-                    var u = (Float(i) / Float(density) + travel * lengthScale).truncatingRemainder(dividingBy: 1)
+                for i in 0..<count {
+                    var u = (Float(i) / Float(count) + travel * lengthScale).truncatingRemainder(dividingBy: 1)
                     if sign < 0 { u = 1 - u }
-                    let edgeFade = min(1, min(u, 1 - u) * 8)
-                    let p = a + (bb - a) * u + normal * (sign * 3.2 * px * 1.4)
-                    let alpha = (0.35 + 0.65 * t) * edgeFade * online
-                    let c = sign > 0 ? TopologyColor.particle : SIMD4<Float>(0.75, 0.6, 1.0, 1)
-                    instances.append(.circle(.particle, p, r: max(2.2, 2.8 * px) * (0.8 + t * 0.6),
-                                             color: SIMD4(c.x, c.y, c.z, alpha)))
+                    let fade = min(1, min(u, 1 - u) * 6)
+                    let p = a + (bb - a) * u
+                    let pc = TopologyColor.pulse
+                    instances.append(.circle(.pulse, p, r: 7 * max(1, px * 0.8), color: SIMD4(pc.x, pc.y, pc.z, (0.55 + 0.45 * t) * fade * online)))
                 }
             }
         }
 
-        // Client device.
-        let clientSelected: Float = s.selection == .client ? 1 : 0
-        instances.append(.circle(.orb, s.clientPos, r: s.clientRadius, color: TopologyColor.client * SIMD4(1, 1, 1, 0.85), z: clientSelected, w: 1))
-
-        // Nodes: orb, CPU arc (outer), memory arc (inner track), selection ring.
+        // Nodes: glass disc, CPU gauge, memory gauge.
         for n in s.nodes {
-            let r = n.radius.x * (0.92 + 0.08 * n.appear.x) * (1 + 0.04 * n.hover.x)
-            var c = n.color.value
-            c.w = 0.55 + 0.45 * n.appear.x
-            instances.append(.circle(.orb, n.pos.value, r: r, color: c, z: n.selected.x + n.hover.x * 0.5, w: n.onlineF.x))
-            if n.online {
-                let cpu = n.cpu.x
-                instances.append(.circle(.arc, n.pos.value, r: r + 9, color: TopologyColor.load(cpu) * SIMD4(1, 1, 1, 0.95),
-                                         z: max(0.01, cpu), w: 0.07))
-                instances.append(.circle(.arc, n.pos.value, r: r + 17, color: SIMD4(0.55, 0.65, 1.0, 0.55),
-                                         z: max(0.01, n.mem.x), w: 0.035))
-            }
-            if n.selected.x > 0.02 {
-                // Outside the outermost satellite orbit so it never collides with services.
-                let outer = s.sats.filter { $0.node == n.name }.map { $0.orbit.x + $0.size.x }.max() ?? (r + 20)
-                instances.append(.circle(.select, n.pos.value, r: max(r + 24, outer + 8), color: SIMD4(0.8, 0.9, 1.0, 0.45 * n.selected.x)))
+            let r = n.radius.x * (0.92 + 0.08 * n.appear.x) * (1 + 0.03 * n.hover.x)
+            let tint = TopologyColor.accent
+            instances.append(.circle(.disc, n.pos.value, r: r, color: SIMD4(tint.x, tint.y, tint.z, n.appear.x),
+                                     z: min(1, n.selected.x + n.hover.x * 0.35), w: n.onlineF.x))
+            let gaugeAlpha = n.appear.x * (0.25 + 0.75 * n.onlineF.x)
+            let cpuR = r + 14, memR = r + 22
+            instances.append(.circle(.arc, n.pos.value, r: cpuR, color: SIMD4(tint.x, tint.y, tint.z, gaugeAlpha),
+                                     z: n.online ? max(0.005, n.cpu.x) : 0, w: 3 / cpuR))
+            let m = TopologyColor.memory
+            instances.append(.circle(.arc, n.pos.value, r: memR, color: SIMD4(m.x, m.y, m.z, 0.65 * gaugeAlpha),
+                                     z: n.online ? max(0.005, n.mem.x) : 0, w: 3 / memR))
+            // Service tracks.
+            let orbits = Set(s.sats.filter { $0.node == n.name }.map { Int($0.orbit.target.x) })
+            for o in orbits {
+                let rr = s.sats.first { $0.node == n.name && Int($0.orbit.target.x) == o }?.orbit.x ?? Float(o)
+                instances.append(.circle(.track, n.pos.value, r: rr, color: SIMD4(white.x, white.y, white.z, (0.08 + 0.03 * n.selected.x) * n.appear.x),
+                                         z: 0.5 * px / rr))
             }
         }
 
-        // Service satellites.
+        // Client device: a small glass disc (its icon is drawn by the label overlay).
+        let clientSelected: Float = s.selection == .client ? 1 : 0
+        let a = TopologyColor.accent
+        instances.append(.circle(.disc, s.clientPos, r: s.clientRadius, color: SIMD4(a.x, a.y, a.z, 1), z: clientSelected, w: 1))
+
+        // Services: lit stretch of the track, failure glow, bead, status badge.
         for sat in s.sats {
+            guard let center = s.position(of: sat.node) else { continue }
             let p = s.satellitePosition(sat)
-            let size = max(sat.size.x * sat.appear.x, 0.01) * (1 + 0.25 * sat.hover.x)
-            var c = sat.color.value
-            c.w = sat.appear.x
-            instances.append(.circle(.satellite, p, r: size, color: c, z: sat.pulse.x, w: sat.selected.x))
+            let appear = sat.appear.x
+            let c = sat.color.value
+            let glowA: Float = switch sat.state { case .failed: 0.95; case .stopped: 0.4; default: 0.8 }
+            instances.append(.circle(.trackGlow, center, r: sat.orbit.x, color: SIMD4(c.x, c.y, c.z, glowA * appear),
+                                     z: atan2(p.y - center.y, p.x - center.x), w: 1.25 * px / sat.orbit.x))
+            if sat.state == .failed {
+                instances.append(.circle(.halo, p, r: 34, color: SIMD4(c.x, c.y, c.z, 0.45 * appear)))
+            }
+            let size = max(sat.size.x * appear, 0.01) * (1 + 0.12 * sat.hover.x)
+            instances.append(.circle(.bead, p, r: size, color: SIMD4(c.x, c.y, c.z, appear),
+                                     z: TopologyColor.code(sat.state), w: sat.selected.x))
+            if sat.state == .running || sat.state == .starting {
+                let bp = p + SIMD2(0.72, -0.72) * size
+                instances.append(.circle(.dot, bp, r: 3.6 * min(1.2, max(0.8, px * 1.2)), color: SIMD4(c.x, c.y, c.z, appear),
+                                         w: sat.state == .starting ? 1 : 0))
+            }
         }
     }
 }
@@ -367,6 +371,7 @@ extension TopologyRenderer: MTKViewDelegate {
 
     func draw(in view: MTKView) {
         viewSize = SIMD2(Float(view.bounds.width), Float(view.bounds.height))
+        scene.setPortrait(viewSize.y > viewSize.x * 1.25 && viewSize.x < 600)
         render(in: view)
     }
 }

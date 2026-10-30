@@ -11,14 +11,19 @@ public enum DebugSnapshot {
         guard let content = window.contentView else { return false }
         let bounds = content.bounds
         guard let rep = content.bitmapImageRepForCachingDisplay(in: bounds) else { return false }
+        // Labels are composited below from the live layout; keep them out of the cached
+        // chrome so they don't appear twice.
+        let topo = allSubviews(content).compactMap { $0 as? TopologyMTKView }
+        topo.forEach { $0.coordinator?.labelHost.isHidden = true }
         content.cacheDisplay(in: bounds, to: rep)
+        topo.forEach { $0.coordinator?.labelHost.isHidden = false }
         guard let base = rep.cgImage else { return false }
         let scale = CGFloat(base.width) / bounds.width
         let w = base.width, h = base.height
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return false }
-        ctx.setFillColor(CGColor(red: 0.012, green: 0.018, blue: 0.045, alpha: 1))
+        ctx.setFillColor(CGColor(red: 0.047, green: 0.051, blue: 0.067, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         for v in allSubviews(content).compactMap({ $0 as? TopologyMTKView }) {
             guard let c = v.coordinator, let r = c.renderer else { continue }

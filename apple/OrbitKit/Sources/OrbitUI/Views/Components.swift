@@ -7,14 +7,24 @@ public enum OrbitTheme {
     public static let accent = Color(red: 0.45, green: 0.62, blue: 1.0)
     public static let space = Color(red: 0.02, green: 0.03, blue: 0.07)
     public static let panel = Color(red: 0.07, green: 0.09, blue: 0.16)
+    /// Graphite behind Mission Control (matches the topology clear color).
+    public static let canvas = Color(red: 0.047, green: 0.051, blue: 0.067)
+
+    public static let running = Color(red: 0.384, green: 0.839, blue: 0.678)
+    public static let starting = Color(red: 0.941, green: 0.722, blue: 0.384)
+    public static let stopped = Color(red: 0.42, green: 0.44, blue: 0.50)
+    public static let failed = Color(red: 1.0, green: 0.478, blue: 0.431)
+    public static let cpu = Color(red: 0.62, green: 0.71, blue: 1.0)
+    public static let memory = Color(red: 0.79, green: 0.71, blue: 1.0)
+    public static let disk = Color(red: 0.56, green: 0.83, blue: 0.91)
 
     public static func color(_ state: RunState) -> Color {
         switch state {
-        case .running: Color(red: 0.22, green: 0.85, blue: 0.66)
-        case .starting: Color(red: 1.0, green: 0.72, blue: 0.22)
-        case .stopped: Color.gray
-        case .failed: Color(red: 1.0, green: 0.36, blue: 0.36)
-        case .unknown: Color.purple.opacity(0.7)
+        case .running: running
+        case .starting: starting
+        case .stopped: stopped
+        case .failed: failed
+        case .unknown: Color(red: 0.70, green: 0.62, blue: 0.90)
         }
     }
 
@@ -45,6 +55,24 @@ public enum Fmt {
     }
     public static func rate(_ bps: Double) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(bps), countStyle: .binary) + "/s"
+    }
+    /// "3.4 GB", "149 GB": one decimal below 10, none above.
+    public static func shortBytes(_ b: UInt64) -> String {
+        let units = ["B", "KB", "MB", "GB", "TB", "PB"]
+        var v = Double(b), i = 0
+        while v >= 1024 && i < units.count - 1 { v /= 1024; i += 1 }
+        return v < 10 && i > 0 ? String(format: "%.1f %@", v, units[i]) : String(format: "%.0f %@", v, units[i])
+    }
+    /// "↓387 ↑234 KB/s" (shared unit) or "↓1.2 MB/s ↑87 KB/s".
+    public static func ratePair(_ rx: Double, _ tx: Double) -> String {
+        func split(_ bps: Double) -> (String, String) {
+            let units = ["B/s", "KB/s", "MB/s", "GB/s"]
+            var v = max(0, bps), i = 0
+            while v >= 1024 && i < units.count - 1 { v /= 1024; i += 1 }
+            return (v < 10 && i > 0 ? String(format: "%.1f", v) : String(format: "%.0f", v), units[i])
+        }
+        let (a, ua) = split(rx), (b, ub) = split(tx)
+        return ua == ub ? "↓\(a) ↑\(b) \(ua)" : "↓\(a) \(ua) ↑\(b) \(ub)"
     }
     public static func pct(_ v: Double) -> String { "\(Int(v.rounded()))%" }
     public static func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
@@ -83,9 +111,9 @@ public struct StateDot: View {
     public init(_ state: RunState) { self.state = state }
     public var body: some View {
         Circle()
-            .fill(OrbitTheme.color(state))
-            .frame(width: 8, height: 8)
-            .shadow(color: OrbitTheme.color(state).opacity(0.7), radius: 3)
+            .fill(state == .stopped ? Color.clear : OrbitTheme.color(state))
+            .overlay { if state == .stopped { Circle().strokeBorder(OrbitTheme.stopped, lineWidth: 1.5) } }
+            .frame(width: 7, height: 7)
             .scaleEffect(state == .starting && pulse ? 1.35 : 1)
             .animation(state == .starting && !reduceMotion ? .easeInOut(duration: 0.6).repeatForever() : .default, value: pulse)
             .onAppear { pulse = true }
@@ -203,6 +231,14 @@ public struct JSONText: View {
 }
 
 extension View {
+    /// Translucent graphite panel with a hairline border (cards floating over the map).
+    public func orbitPanel(radius: CGFloat = 14) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(Color(red: 0.118, green: 0.125, blue: 0.157).opacity(0.72), in: shape)
+            .background(.ultraThinMaterial, in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.07)))
+    }
+
     /// Space background used behind most screens.
     public func orbitBackground() -> some View {
         background(

@@ -46,6 +46,10 @@ public struct RootView: View {
     }
 
     #if os(macOS)
+    private var connectedLabel: String {
+        model.nodes.first(where: \.anchor).map { "Connected via \($0.name)" } ?? "Connected"
+    }
+
     private var sidebarLayout: some View {
         @Bindable var model = model
         return NavigationSplitView {
@@ -64,7 +68,7 @@ public struct RootView: View {
                             model.selection = .node(n.name)
                         } label: {
                             HStack {
-                                Circle().fill(n.online ? Color.green : Color.gray).frame(width: 7, height: 7)
+                                MiniRing(value: (n.metrics?.cpuPct ?? 0) / 100, online: n.online)
                                 Text(n.name)
                                 Spacer()
                                 if let m = n.metrics { Text(Fmt.pct(m.cpuPct)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
@@ -81,14 +85,14 @@ public struct RootView: View {
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 220)
             .safeAreaInset(edge: .bottom) {
-                HStack {
-                    Image(systemName: model.backendKind == .mock ? "theatermasks" : "bolt.horizontal.circle")
-                    Text(model.backendKind == .mock ? "Simulated Orbit" : "Connected")
+                HStack(spacing: 7) {
+                    Circle().fill(model.backendKind == .mock ? OrbitTheme.starting : OrbitTheme.running).frame(width: 6, height: 6)
+                    Text(model.backendKind == .mock ? "Simulated Orbit" : connectedLabel)
                     Spacer()
                 }
                 .font(.caption)
-                .foregroundStyle(model.backendKind == .mock ? .orange : .green)
-                .padding(10)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16).padding(.vertical, 12)
             }
         } detail: {
             detail(model.screen)

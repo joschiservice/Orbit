@@ -36,19 +36,18 @@ extension Spring where V == SIMD2<Float> {
     mutating func set(_ t: Float) { target = SIMD2(t, 0) }
 }
 
-/// Visual palette (display-referred RGB, used with additive blending).
+/// Visual palette (straight RGB; the shader premultiplies).
 enum TopologyColor {
-    static let nodeOnline = SIMD4<Float>(0.55, 0.72, 1.0, 1)
-    static let anchor = SIMD4<Float>(0.70, 0.60, 1.0, 1)
-    static let offline = SIMD4<Float>(0.30, 0.33, 0.40, 1)
-    static let client = SIMD4<Float>(0.92, 0.95, 1.0, 1)
-    static let running = SIMD4<Float>(0.22, 0.92, 0.72, 1)
-    static let starting = SIMD4<Float>(1.0, 0.72, 0.22, 1)
-    static let stopped = SIMD4<Float>(0.42, 0.46, 0.52, 1)
-    static let failed = SIMD4<Float>(1.0, 0.30, 0.32, 1)
-    static let unknown = SIMD4<Float>(0.55, 0.45, 0.75, 1)
-    static let edge = SIMD4<Float>(0.35, 0.55, 1.0, 1)
-    static let particle = SIMD4<Float>(0.55, 0.85, 1.0, 1)
+    static let accent = SIMD4<Float>(0.62, 0.71, 1.0, 1)      // CPU gauge, selection
+    static let memory = SIMD4<Float>(0.79, 0.71, 1.0, 1)      // memory gauge
+    static let running = SIMD4<Float>(0.384, 0.839, 0.678, 1)
+    static let starting = SIMD4<Float>(0.941, 0.722, 0.384, 1)
+    static let stopped = SIMD4<Float>(0.60, 0.63, 0.69, 1)
+    static let failed = SIMD4<Float>(1.0, 0.478, 0.431, 1)
+    static let unknown = SIMD4<Float>(0.70, 0.62, 0.90, 1)
+    static let edge = SIMD4<Float>(0.745, 0.784, 0.902, 1)
+    static let pulse = SIMD4<Float>(0.81, 0.85, 1.0, 1)
+    static let track = SIMD4<Float>(1, 1, 1, 1)
 
     static func state(_ s: RunState) -> SIMD4<Float> {
         switch s {
@@ -60,11 +59,15 @@ enum TopologyColor {
         }
     }
 
-    /// Teal → amber → red as load increases.
-    static func load(_ f: Float) -> SIMD4<Float> {
-        let teal = SIMD4<Float>(0.25, 0.95, 0.85, 1), amber = SIMD4<Float>(1.0, 0.75, 0.25, 1), red = SIMD4<Float>(1.0, 0.32, 0.30, 1)
-        if f < 0.6 { return simd_mix(teal, amber, SIMD4(repeating: max(0, f - 0.25) / 0.35)) }
-        return simd_mix(amber, red, SIMD4(repeating: min(1, (f - 0.6) / 0.3)))
+    /// Shader state code for service beads.
+    static func code(_ s: RunState) -> Float {
+        switch s {
+        case .running: 0
+        case .starting: 1
+        case .stopped: 2
+        case .failed: 3
+        case .unknown: 4
+        }
     }
 }
 
@@ -89,6 +92,7 @@ final class TopologyScene {
         var tx: Float = 0
         var cpuPct: Double = 0
         var memFraction: Double = 0
+        var latencyMs: Double?
     }
 
     struct SatVis {
@@ -105,6 +109,8 @@ final class TopologyScene {
         var hover: Spring1 = .init(scalar: 0)
         var appear: Spring1 = .init(scalar: 0)
         var slot: Int
+        var icon: String = "shippingbox"
+        var cpuPct: Double = 0
     }
 
     struct EdgeVis: Hashable {
@@ -123,37 +129,51 @@ final class TopologyScene {
     private(set) var sats: [SatVis] = []
     private(set) var edges: [EdgeVis] = []
     var clientPos = SIMD2<Float>(0, 0)
-    var clientRadius: Float = 16
+    var clientRadius: Float = 22
     var clientName = "This device"
     var selection: TopologySelection?
     var hover: TopologySelection?
     var time: Float = 0
     var reduceMotion = false
+    /// Tall views (iPhone portrait) stack nodes in a zigzag column instead of an arc.
+    private(set) var portrait = false
+    private var lastInput: ([NodeView], [ServiceState], [String: String], TopologySelection?)?
+
+    func setPortrait(_ p: Bool) {
+        guard p != portrait else { return }
+        portrait = p
+        if let (n, s, i, sel) = lastInput { update(nodes: n, services: s, icons: i, selection: sel) }
+    }
 
     // MARK: update from model
 
-    func update(nodes nodeViews: [NodeView], services: [ServiceState], selection: TopologySelection?) {
+    func update(nodes nodeViews: [NodeView], services: [ServiceState], icons: [String: String] = [:],
+                selection: TopologySelection?) {
         self.selection = selection
+        lastInput = (nodeViews, services, icons, selection)
         let sorted = nodeViews.sorted { a, b in a.anchor != b.anchor ? a.anchor : a.name < b.name }
         let n = sorted.count
-        let ringR: Float = n <= 1 ? 280 : 320
+        let ringR: Float = n <= 1 ? 300 : 360
         var targets: [String: SIMD2<Float>] = [:]
         for (i, nv) in sorted.enumerated() {
             // Nodes on an arc above the client.
             let span: Float = n <= 2 ? .pi / 3 : min(.pi * 1.1, Float(n - 1) * 0.55)
             let t: Float = n == 1 ? 0 : (Float(i) / Float(n - 1) - 0.5)
             let ang = -Float.pi / 2 + t * span * 2
-            targets[nv.name] = SIMD2(cos(ang), sin(ang)) * ringR
+            targets[nv.name] = portrait
+                ? SIMD2(n == 1 ? 0 : (i % 2 == 0 ? -95 : 95), -280 - Float(i) * 300)
+                : SIMD2(cos(ang), sin(ang)) * ringR
         }
-        clientPos = SIMD2(0, 40)
+        // Portrait: client below the lower node's opposite side, so no edge crosses another.
+        clientPos = portrait && n > 1 ? SIMD2(110, 60) : SIMD2(0, 60)
 
         var next: [NodeVis] = []
         for nv in sorted {
             let memGB = Float(nv.metrics?.memTotal ?? 8 << 30) / Float(1 << 30)
-            let radius = min(60, 26 + 30 * sqrt(min(memGB, 128) / 64))
+            let radius = min(82, 50 + 32 * sqrt(min(memGB, 128) / 64))
             let cpu = Float((nv.metrics?.cpuPct ?? 0) / 100)
             let mem = Float(nv.metrics?.memFraction ?? 0)
-            let base = nv.online ? (nv.anchor ? TopologyColor.anchor : TopologyColor.nodeOnline) : TopologyColor.offline
+            let base = TopologyColor.accent
             let isSel = selection == .node(nv.name)
             var v = nodes.first { $0.name == nv.name } ?? NodeVis(
                 name: nv.name, anchor: nv.anchor, online: nv.online,
@@ -173,6 +193,7 @@ final class TopologyScene {
             v.tx = Float(nv.metrics?.netTxBps ?? 0)
             v.cpuPct = nv.metrics?.cpuPct ?? 0
             v.memFraction = nv.metrics?.memFraction ?? 0
+            v.latencyMs = nv.latencyMs
             next.append(v)
         }
         nodes = next
@@ -181,19 +202,20 @@ final class TopologyScene {
         for node in nodes {
             let svcs = services.filter { $0.node == node.name }.sorted { $0.name < $1.name }
             for (i, s) in svcs.enumerated() {
-                let ring = i / 6
-                let perRing = min(6, svcs.count - ring * 6)
-                let orbit = node.radius.target.x + 30 + Float(ring) * 24
-                let memMB = Float(s.memBytes) / 1_048_576
-                let size: Float = 6.5 + min(4, log2(max(1, memMB / 64)))
+                let ring = i / Self.perRing
+                let perRing = min(Self.perRing, svcs.count - ring * Self.perRing)
+                let orbit = Self.orbitRadius(node: node.radius.target.x, ring: ring)
+                let size: Float = Self.beadRadius
                 var v = sats.first { $0.name == s.name } ?? SatVis(
                     name: s.name, node: s.node, state: s.state,
-                    angle: Float(i % 6) / Float(max(perRing, 1)) * 2 * .pi + Float(ring) * 0.5 - .pi / 2,
-                    speed: 0.10 / Float(ring + 1), orbit: .init(scalar: orbit * 0.6), size: .init(scalar: 0),
+                    angle: Self.slotAngle(i - ring * Self.perRing, perRing: perRing, ring: ring),
+                    speed: 0.025 / Float(ring + 1), orbit: .init(scalar: orbit * 0.6), size: .init(scalar: 0),
                     color: .init(TopologyColor.state(s.state)), pulse: .init(scalar: 0), selected: .init(scalar: 0), slot: i)
                 if v.node != s.node || v.slot != i {
-                    v.angle = Float(i % 6) / Float(max(perRing, 1)) * 2 * .pi + Float(ring) * 0.5 - .pi / 2
+                    v.angle = Self.slotAngle(i - ring * Self.perRing, perRing: perRing, ring: ring)
                 }
+                v.icon = icons[s.name].flatMap { $0.isEmpty ? nil : $0 } ?? Self.guessIcon(s)
+                v.cpuPct = s.cpuPct
                 v.node = s.node
                 v.slot = i
                 v.state = s.state
@@ -225,6 +247,31 @@ final class TopologyScene {
         }
         edges = nextEdges
         if reduceMotion { snapAll() }
+    }
+
+    static let perRing = 8
+    static let beadRadius: Float = 13
+    /// Distance from node center to its first service track.
+    static func orbitRadius(node r: Float, ring: Int) -> Float { r + 52 + Float(ring) * 34 }
+
+    /// Even spacing, starting up-right so the first service doesn't sit under the node label.
+    static func slotAngle(_ i: Int, perRing: Int, ring: Int) -> Float {
+        Float(i) / Float(max(perRing, 1)) * 2 * .pi + Float(ring) * 0.4 - .pi / 4
+    }
+
+    /// SF Symbol for services that don't set `icon` in their spec.
+    static func guessIcon(_ s: ServiceState) -> String {
+        let n = (s.name + " " + s.adapter).lowercased()
+        let table: [(String, String)] = [
+            ("caddy", "globe"), ("nginx", "globe"), ("traefik", "globe"), ("proxy", "arrow.left.arrow.right"),
+            ("paperless", "doc.text"), ("backup", "archivebox"), ("restic", "archivebox"), ("borg", "archivebox"),
+            ("kuma", "waveform.path.ecg"), ("monitor", "waveform.path.ecg"), ("grafana", "chart.xyaxis.line"),
+            ("lmstudio", "sparkle"), ("lm-studio", "sparkle"), ("ollama", "sparkle"), ("llm", "sparkle"),
+            ("mail", "envelope"), ("sync", "arrow.triangle.2.circlepath"), ("postgres", "cylinder"),
+            ("mysql", "cylinder"), ("redis", "cylinder"), ("db", "cylinder"), ("home", "house"),
+            ("media", "play.rectangle"), ("plex", "play.rectangle"), ("jellyfin", "play.rectangle"),
+        ]
+        return table.first { n.contains($0.0) }?.1 ?? "shippingbox"
     }
 
     static func normalizedTraffic(_ bps: Float) -> Float {
@@ -292,6 +339,13 @@ final class TopologyScene {
         id == Self.clientID ? clientRadius : nodes.first { $0.name == id }?.radius.x ?? 20
     }
 
+    /// Where edges attach: the outermost service track, or just outside the gauges.
+    func edgeRadius(of id: String) -> Float {
+        if id == Self.clientID { return clientRadius + 4 }
+        let outer = sats.filter { $0.node == id }.map(\.orbit.x).max()
+        return outer ?? (radius(of: id) + 26)
+    }
+
     func satellitePosition(_ s: SatVis) -> SIMD2<Float> {
         let center = position(of: s.node) ?? .zero
         return center + SIMD2(cos(s.angle), sin(s.angle)) * s.orbit.x
@@ -301,7 +355,8 @@ final class TopologyScene {
     func bounds() -> (min: SIMD2<Float>, max: SIMD2<Float>) {
         var lo = clientPos - clientRadius * 3, hi = clientPos + clientRadius * 3
         for n in nodes {
-            let r = n.radius.target.x + 30 + 30
+            let outer = sats.filter { $0.node == n.name }.map(\.orbit.target.x).max() ?? n.radius.target.x + 26
+            let r = outer + Self.beadRadius + 24
             lo = simd_min(lo, n.pos.target - r); hi = simd_max(hi, n.pos.target + r)
         }
         return (lo, hi)
@@ -311,7 +366,7 @@ final class TopologyScene {
     func clusterBounds(_ node: String) -> (center: SIMD2<Float>, radius: Float)? {
         guard let n = nodes.first(where: { $0.name == node }) else { return nil }
         let outer = sats.filter { $0.node == node }.map { $0.orbit.target.x + $0.size.target.x }.max() ?? n.radius.target.x
-        return (n.pos.target, max(outer, n.radius.target.x) + 36)
+        return (n.pos.target, max(outer, n.radius.target.x) + 70)   // room for service labels
     }
 
     /// Hit test in world space; `slop` is extra tolerance in world units.
@@ -323,7 +378,7 @@ final class TopologyScene {
         }
         if let best { return best.0 }
         for n in nodes {
-            let d = simd_distance(p, n.pos.value) - n.radius.x * 1.1 - slop * 0.5
+            let d = simd_distance(p, n.pos.value) - (n.radius.x + 24) - slop * 0.5
             if d < 0 { return .node(n.name) }
         }
         if simd_distance(p, clientPos) < clientRadius * 1.6 + slop { return .client }
