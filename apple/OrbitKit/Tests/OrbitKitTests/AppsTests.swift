@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import OrbitKit
+@testable import OrbitUI
 
 @Suite("Apps: probe, install jobs, models")
 struct AppsTests {
@@ -66,5 +67,22 @@ struct AppsTests {
         #expect(job.current?.id == "model-quick")
         #expect(job.current?.progress == 0.62)
         #expect(job.finishedMs == nil)
+    }
+}
+
+@Suite("Apps: model defaults")
+@MainActor
+struct AppsModelDefaultsTests {
+    @Test func prefersDownloadedModels() {
+        let gb: UInt64 = 1 << 30
+        let have = [
+            LocalModels.Model(id: "google/gemma-4-31b-qat", title: "", sizeBytes: 18 * gb),
+            LocalModels.Model(id: "qwen/qwen3.6-35b-a3b", title: "", sizeBytes: 21 * gb),
+            LocalModels.Model(id: "zai-org/glm-4.7-flash", title: "", sizeBytes: 23 * gb),
+            LocalModels.Model(id: "text-embedding-nomic-embed-text-v1.5", title: "", sizeBytes: 0),
+        ]
+        let p = InstallSheet.pickDownloaded(have)
+        #expect(p.quick == "qwen/qwen3.6-35b-a3b")
+        #expect(p.work == "zai-org/glm-4.7-flash")
     }
 }

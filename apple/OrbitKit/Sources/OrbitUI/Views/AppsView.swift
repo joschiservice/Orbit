@@ -837,7 +837,9 @@ struct InstallSheet: View {
             SectionLabel(title: "Models")
             modelMenu("Quick", $quick)
             modelMenu("Work", $work)
-            Text("Models that aren't on \(node.isEmpty ? "the node" : node) yet are downloaded as part of the install.")
+            Text(models?.reachable == true
+                 ? "Models that aren't on \(node.isEmpty ? "the node" : node) yet are downloaded as part of the install."
+                 : "\(runtime.title) isn't running yet. Orbit uses models already on \(node.isEmpty ? "the node" : node) and downloads these only if there are none.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
@@ -948,8 +950,27 @@ struct InstallSheet: View {
         models = m
         let current = (model.config.models.quick.model, model.config.models.work.model)
         let suggested = m?.suggested ?? []
-        quick = fits(current.0) ? current.0 : suggested.first?.id ?? ""
-        work = fits(current.1) ? current.1 : (suggested.dropFirst().first ?? suggested.first)?.id ?? ""
+        let downloaded = m?.downloaded ?? []
+        let has: (String) -> Bool = { id in downloaded.contains { $0.id.caseInsensitiveCompare(id) == .orderedSame } }
+        // Prefer models that are already on the node over downloading the defaults.
+        let picked = Self.pickDownloaded(downloaded)
+        quick = has(current.0) ? current.0 : picked.quick ?? (fits(current.0) ? current.0 : suggested.first?.id ?? "")
+        work = has(current.1) ? current.1 : picked.work ?? (fits(current.1) ? current.1 : (suggested.dropFirst().first ?? suggested.first)?.id ?? "")
+    }
+
+    /// Quick: a mixture-of-experts (`…-a3b`) or the smallest model; work: the largest dense one
+    /// (same rule as the agent's `pick_downloaded`).
+    static func pickDownloaded(_ have: [LocalModels.Model]) -> (quick: String?, work: String?) {
+        let llms = have.filter { !$0.id.lowercased().contains("embed") }
+        func moe(_ id: String) -> Bool {
+            id.lowercased().split(whereSeparator: { "-_/:".contains($0) }).contains { p in
+                p.count >= 3 && p.first == "a" && p.last == "b" && p.dropFirst().dropLast().allSatisfy(\.isNumber)
+            }
+        }
+        let quick = (llms.filter { moe($0.id) }.min { $0.sizeBytes < $1.sizeBytes } ?? llms.min { $0.sizeBytes < $1.sizeBytes })?.id
+        let rest = llms.filter { $0.id != quick }
+        let work = (rest.filter { !moe($0.id) }.max { $0.sizeBytes < $1.sizeBytes } ?? rest.max { $0.sizeBytes < $1.sizeBytes })?.id ?? quick
+        return (quick, work)
     }
 
     private func install() async {
@@ -962,7 +983,9 @@ struct InstallSheet: View {
             a.email = a.email.trimmingCharacters(in: .whitespaces)
             job = await model.installMail(node: node, account: a.email.isEmpty ? nil : a)
         case .llm:
-            job = await model.installLocalAI(node: node, runtime: runtime, quick: quick, work: work)
+            // Runtime not running yet: let the agent choose once it can see what's downloaded.
+            let known = models?.reachable == true
+            job = await model.installLocalAI(node: node, runtime: runtime, quick: known ? quick : "", work: known ? work : "")
         case .unknown: job = nil
         }
         if let job { jobID = job.id }

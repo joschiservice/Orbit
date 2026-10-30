@@ -924,6 +924,7 @@ async fn install_llm(core: &Arc<Core>, p: InstallParams) -> Result<Job> {
         r => return Err(OrbitError::invalid(format!("unknown runtime {r:?} (lmstudio, ollama)"))),
     };
     let (quick, work) = pick_models(core, &runtime, p.models.as_ref());
+    let explicit = p.models.as_ref().map(|m| !m.quick.trim().is_empty() && !m.work.trim().is_empty()).unwrap_or(false);
     let mut steps: Vec<(&str, String)> = if runtime == "lmstudio" {
         vec![("runtime", "Find LM Studio".into()), ("start", "Start the LM Studio server".into())]
     } else {
@@ -936,6 +937,8 @@ async fn install_llm(core: &Arc<Core>, p: InstallParams) -> Result<Job> {
     start(core, LLM, title, steps, move |run| async move {
         let core = run.core.clone();
         let (spec, ac) = if runtime == "lmstudio" { setup_lmstudio(&run).await? } else { setup_ollama(&run).await? };
+        // No models chosen: rather use what is already downloaded than fetch the defaults.
+        let (quick, work) = if explicit { (quick, work) } else { prefer_downloaded(&run, &ac.kind, quick, work).await };
 
         run.begin("register", "");
         let cfg = core.config.snapshot();
@@ -957,6 +960,48 @@ async fn install_llm(core: &Arc<Core>, p: InstallParams) -> Result<Job> {
         get_models(&run, &ac.kind, &quick, &work).await?;
         Ok(format!("Quick: {quick} · Work: {work}"))
     })
+}
+
+/// Swap tier models that aren't downloaded for downloaded ones (quick: a mixture-of-experts
+/// or the smallest model; work: the largest dense one).
+async fn prefer_downloaded(run: &Run, runtime: &str, quick: String, work: String) -> (String, String) {
+    let Ok(have) = local_models(runtime).await else { return (quick, work) };
+    let has = |m: &str| have.iter().any(|x| same_model(runtime, &x.id, m));
+    let (q, w) = pick_downloaded(&have);
+    let quick = if has(&quick) { quick } else { q.unwrap_or(quick) };
+    let work = if has(&work) { work } else { w.unwrap_or(work) };
+    run.rename("model-quick", format!("Get {quick}"));
+    if work == quick {
+        run.skip("model-work", "Same as quick");
+    } else {
+        run.rename("model-work", format!("Get {work}"));
+    }
+    (quick, work)
+}
+
+fn is_moe(id: &str) -> bool {
+    // "…-a3b", "…-a4b": active-parameter suffix of mixture-of-experts models.
+    id.to_ascii_lowercase()
+        .split(['-', '_', '/', ':'])
+        .any(|p| p.len() >= 3 && p.starts_with('a') && p.ends_with('b') && p[1..p.len() - 1].chars().all(|c| c.is_ascii_digit()))
+}
+
+fn pick_downloaded(have: &[LocalModel]) -> (Option<String>, Option<String>) {
+    let llms: Vec<&LocalModel> = have.iter().filter(|m| !m.id.to_ascii_lowercase().contains("embed")).collect();
+    let quick = llms
+        .iter()
+        .filter(|m| is_moe(&m.id))
+        .min_by_key(|m| m.size_bytes)
+        .or_else(|| llms.iter().min_by_key(|m| m.size_bytes))
+        .map(|m| m.id.clone());
+    let work = llms
+        .iter()
+        .filter(|m| Some(&m.id) != quick.as_ref() && !is_moe(&m.id))
+        .max_by_key(|m| m.size_bytes)
+        .or_else(|| llms.iter().filter(|m| Some(&m.id) != quick.as_ref()).max_by_key(|m| m.size_bytes))
+        .map(|m| m.id.clone())
+        .or_else(|| quick.clone());
+    (quick, work)
 }
 
 /// Download missing tier models, then point the tiers at them.
@@ -1442,13 +1487,15 @@ async fn download_lmstudio(run: &Run, step: &str, model: &str) -> Result<()> {
     let resp = c.post(format!("{LMSTUDIO_URL}/api/v1/models/download")).json(&json!({ "model": model })).send().await.map_err(map)?;
     let status = resp.status();
     let v: Value = resp.json().await.unwrap_or_default();
+    let error_of = |v: &Value| v["error"]["message"].as_str().or(v["error"].as_str()).unwrap_or("").trim().to_string();
     if !status.is_success() {
-        let msg = v["error"]["message"].as_str().or(v["error"].as_str()).unwrap_or("download refused");
-        return Err(OrbitError::unavailable(format!("LM Studio can't download {model}: {msg}")));
+        // LM Studio sometimes answers "Download failed" while it keeps downloading
+        // (e.g. a download of this model is already running): follow it on disk.
+        return follow_lmstudio_download(run, step, model, 0, error_of(&v)).await;
     }
     match v["status"].as_str().unwrap_or("") {
         "already_downloaded" | "completed" => return Ok(()),
-        "failed" => return Err(OrbitError::unavailable(format!("LM Studio couldn't download {model}"))),
+        "failed" => return follow_lmstudio_download(run, step, model, 0, error_of(&v)).await,
         _ => {}
     }
     let job = v["job_id"].as_str().ok_or_else(|| OrbitError::unavailable("LM Studio returned no download job"))?.to_string();
@@ -1463,7 +1510,7 @@ async fn download_lmstudio(run: &Run, step: &str, model: &str) -> Result<()> {
         let done = s["downloaded_bytes"].as_u64().unwrap_or(0);
         match s["status"].as_str().unwrap_or("") {
             "completed" => return Ok(()),
-            "failed" => return Err(OrbitError::unavailable(format!("LM Studio couldn't download {model}"))),
+            "failed" => return follow_lmstudio_download(run, step, model, total, error_of(&s)).await,
             "paused" => run.progress(step, frac(done, total), format!("Paused at {}", of_bytes(done, total))),
             _ => {
                 let rate = s["bytes_per_second"].as_f64().unwrap_or(0.0);
@@ -1471,6 +1518,69 @@ async fn download_lmstudio(run: &Run, step: &str, model: &str) -> Result<()> {
                 run.progress(step, frac(done, total), format!("{}{eta}", of_bytes(done, total)));
             }
         }
+    }
+}
+
+/// LM Studio's folder for `model` (`google/gemma-4-26b-a4b` →
+/// `~/.lmstudio/models/lmstudio-community/gemma-4-26B-A4B-it-MLX-4bit`).
+fn lmstudio_model_dirs(model: &str) -> Vec<PathBuf> {
+    let Some(root) = home_dir().map(|h| h.join(".lmstudio/models")) else { return vec![] };
+    let want = model.rsplit('/').next().unwrap_or(model).to_ascii_lowercase();
+    let mut out = vec![];
+    for publisher in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        for dir in std::fs::read_dir(publisher.path()).into_iter().flatten().flatten() {
+            if dir.path().is_dir() && dir.file_name().to_string_lossy().to_ascii_lowercase().contains(&want) {
+                out.push(dir.path());
+            }
+        }
+    }
+    out
+}
+
+/// Bytes on disk and (from a safetensors index) the expected total.
+fn dir_progress(dirs: &[PathBuf]) -> (u64, u64) {
+    let mut done = 0;
+    let mut total = 0;
+    for d in dirs {
+        for f in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let name = f.file_name().to_string_lossy().to_string();
+            done += f.metadata().map(|m| m.len()).unwrap_or(0);
+            if name.ends_with(".index.json") {
+                if let Ok(v) = std::fs::read(f.path()).map(|b| serde_json::from_slice::<Value>(&b).unwrap_or_default()) {
+                    total += v["metadata"]["total_size"].as_u64().unwrap_or(0);
+                }
+            }
+        }
+    }
+    (done, total)
+}
+
+/// Follow a download LM Studio runs on its own until the model is listed. Gives up when
+/// nothing on disk grows for two minutes.
+async fn follow_lmstudio_download(run: &Run, step: &str, model: &str, total_hint: u64, error: String) -> Result<()> {
+    const STALL: Duration = Duration::from_secs(120);
+    let reason = if error.is_empty() { String::new() } else { format!(": {error}") };
+    let mut last = (0u64, Instant::now());
+    loop {
+        if local_models("lmstudio").await.map(|m| m.iter().any(|x| same_model("lmstudio", &x.id, model))).unwrap_or(false) {
+            return Ok(());
+        }
+        let (done, total) = dir_progress(&lmstudio_model_dirs(model));
+        let total = if total > 0 { total } else { total_hint };
+        if done > last.0 {
+            last = (done, Instant::now());
+        }
+        if last.1.elapsed() > STALL {
+            return Err(OrbitError::unavailable(format!(
+                "LM Studio stopped downloading {model}{reason}. Resume it in LM Studio's downloads, then try again."
+            )));
+        }
+        if done > 0 {
+            run.progress(step, frac(done, total).min(0.99), format!("{} (LM Studio is downloading)", of_bytes(done, total)));
+        } else {
+            run.progress(step, 0.0, "Waiting for LM Studio…");
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
 
@@ -1648,6 +1758,22 @@ mod tests {
         assert!(!fits_runtime("qwen/qwen3.8-27b", "ollama"));
         assert!(same_model("ollama", "gemma4:latest", "gemma4"));
         assert!(same_model("lmstudio", "Google/Gemma-4-26b-a4b", "google/gemma-4-26b-a4b"));
+    }
+
+    #[test]
+    fn picks_downloaded_models() {
+        let m = |id: &str, gb: u64| LocalModel { id: id.into(), title: id.into(), size_bytes: gb << 30, loaded: false, format: String::new() };
+        let have = vec![
+            m("google/gemma-4-31b-qat", 18),
+            m("qwen/qwen3.6-35b-a3b", 21),
+            m("zai-org/glm-4.7-flash", 23),
+            m("text-embedding-nomic-embed-text-v1.5", 0),
+        ];
+        assert!(is_moe("qwen/qwen3.6-35b-a3b") && is_moe("google/gemma-4-26b-a4b") && !is_moe("google/gemma-4-31b-qat"));
+        let (q, w) = pick_downloaded(&have);
+        assert_eq!(q.as_deref(), Some("qwen/qwen3.6-35b-a3b"));
+        assert_eq!(w.as_deref(), Some("zai-org/glm-4.7-flash"));
+        assert_eq!(pick_downloaded(&[]), (None, None));
     }
 
     #[test]
