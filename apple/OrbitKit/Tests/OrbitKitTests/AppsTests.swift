@@ -55,6 +55,29 @@ struct AppsTests {
         #expect(cfg.models.quick.model == "gemma4")
     }
 
+    @Test func dockerAppsInstallNextToPaperless() async throws {
+        // The mock Orbit already runs Paperless-ngx on vps.
+        await #expect(throws: OrbitError.self) { _ = try await api.installPaperless(node: "luma", PaperlessInput(password: "secret123")) }
+        await #expect(throws: OrbitError.self) { _ = try await api.installZettelrobbe(node: "luma") }
+        let job = try await api.installZettelrobbe(node: "vps")
+        #expect(job.steps.map(\.id) == ["docker", "files", "pull", "start", "health", "register"])
+        try await waitUntil {
+            let jobs: [AppJob] = try await api.call("apps.jobs")
+            return jobs.first { $0.id == job.id }?.state == .done
+        }
+        let cfg = try await api.config()
+        #expect(cfg.services["zettelrobbe"]?.node == "vps")
+        #expect(try await api.apps().allSatisfy { $0.docker.available })
+        try await api.removeApp(.zettelrobbe)
+        #expect(try await api.config().services["zettelrobbe"] == nil)
+    }
+
+    @Test func paperlessInputEncodesSnakeCase() throws {
+        let v = try JSONValue(encoding: PaperlessInput(username: "me", password: "pw", ocrLanguage: "deu+eng", timeZone: "Europe/Berlin"))
+        #expect(v["ocr_language"].stringValue == "deu+eng")
+        #expect(v["time_zone"].stringValue == "Europe/Berlin")
+    }
+
     @Test func jobDecodesAgentJSON() throws {
         let json = """
         {"id":"job_1","app":"llm","node":"mac","title":"Installing Local AI (LM Studio)","state":"running",

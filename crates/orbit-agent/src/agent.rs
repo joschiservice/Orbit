@@ -297,6 +297,7 @@ impl AgentBuilder {
         tasks.push(tokio::spawn(core.clone().metrics_loop()));
         tasks.push(tokio::spawn(crate::mesh::run(core.clone())));
         tasks.push(tokio::spawn(crate::local_join::run(core.clone(), local_addr)));
+        tasks.push(tokio::spawn(crate::llm_gateway::run(core.clone())));
         if scheduler {
             if let Some(h) = core.assistant.get().and_then(|rt| rt.start_scheduler()) {
                 tracing::info!("standing-task scheduler started (anchor)");

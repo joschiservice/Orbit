@@ -4,26 +4,49 @@ import Foundation
 
 /// Apps the Apps tab offers.
 public enum AppID: String, LenientStringEnum, Identifiable {
-    case mail, llm, unknown
+    case mail, llm, paperless, zettelrobbe, unknown
     public static var fallback: AppID { .unknown }
     public var id: String { rawValue }
     public var title: String {
-        switch self { case .mail: "Mail"; case .llm: "Local AI"; case .unknown: "App" }
+        switch self {
+        case .mail: "Mail"
+        case .llm: "Local AI"
+        case .paperless: "Paperless-ngx"
+        case .zettelrobbe: "Zettelrobbe"
+        case .unknown: "App"
+        }
     }
     public var symbol: String {
-        switch self { case .mail: "envelope"; case .llm: "sparkles"; case .unknown: "app" }
+        switch self {
+        case .mail: "envelope"
+        case .llm: "sparkles"
+        case .paperless: "doc.text.magnifyingglass"
+        case .zettelrobbe: "wand.and.stars"
+        case .unknown: "app"
+        }
     }
     public var summary: String {
         switch self {
         case .mail: "Syncs and archives your mailboxes so you can search them and run tasks on new mail."
         case .llm: "Language models for the assistant and your tasks, running on your own hardware."
+        case .paperless: "Scans, OCRs and archives your documents so they're searchable and the assistant can file new ones."
+        case .zettelrobbe: "Tags, titles and sorts new Paperless documents with AI, and re-OCRs bad scans."
         case .unknown: ""
         }
     }
     /// Adapter kinds that make an app "installed".
     public var adapterKinds: Set<String> {
-        switch self { case .mail: ["mail"]; case .llm: ["lmstudio", "ollama"]; case .unknown: [] }
+        switch self {
+        case .mail: ["mail"]
+        case .llm: ["lmstudio", "ollama"]
+        case .paperless: ["paperless"]
+        case .zettelrobbe, .unknown: []
+        }
     }
+    /// Apps without an adapter are installed when this service exists.
+    public var serviceName: String? { self == .zettelrobbe ? "zettelrobbe" : nil }
+    /// Runs in Docker on its node.
+    public var needsDocker: Bool { self == .paperless || self == .zettelrobbe }
 }
 
 public enum LLMRuntime: String, LenientStringEnum, Identifiable {
@@ -83,21 +106,33 @@ public struct NodeApps: Codable, Sendable, Hashable, Identifiable {
     public var arch: String
     public var anchor: Bool
     public var runtimes: Runtimes
+    public struct DockerProbe: Codable, Sendable, Hashable {
+        public var available = false
+        public var version: String?
+        enum CodingKeys: String, CodingKey { case available, version }
+        public init(available: Bool = false, version: String? = nil) { self.available = available; self.version = version }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            available = c.lenient(.available, false); version = c.lenient(.version, nil)
+        }
+    }
+
     public var mail: MailProbe
+    public var docker: DockerProbe
     public var jobs: [AppJob]
     public var id: String { node }
 
-    enum CodingKeys: String, CodingKey { case node, os, arch, anchor, runtimes, mail, jobs }
+    enum CodingKeys: String, CodingKey { case node, os, arch, anchor, runtimes, mail, docker, jobs }
     public init(node: String, os: String = "macos", arch: String = "aarch64", anchor: Bool = false,
-                runtimes: Runtimes = .init(), mail: MailProbe = .init(), jobs: [AppJob] = []) {
+                runtimes: Runtimes = .init(), mail: MailProbe = .init(), docker: DockerProbe = .init(), jobs: [AppJob] = []) {
         self.node = node; self.os = os; self.arch = arch; self.anchor = anchor
-        self.runtimes = runtimes; self.mail = mail; self.jobs = jobs
+        self.runtimes = runtimes; self.mail = mail; self.docker = docker; self.jobs = jobs
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         node = c.lenient(.node, ""); os = c.lenient(.os, ""); arch = c.lenient(.arch, "")
         anchor = c.lenient(.anchor, false); runtimes = c.lenient(.runtimes, Runtimes())
-        mail = c.lenient(.mail, MailProbe()); jobs = c.lenient(.jobs, [])
+        mail = c.lenient(.mail, MailProbe()); docker = c.lenient(.docker, DockerProbe()); jobs = c.lenient(.jobs, [])
     }
 }
 
@@ -224,5 +259,19 @@ public struct MailAccountInput: Codable, Sendable, Hashable {
                 username: String = "", password: String = "", mode: String = "full") {
         self.email = email; self.provider = provider; self.host = host; self.port = port
         self.starttls = starttls; self.username = username; self.password = password; self.mode = mode
+    }
+}
+
+/// Paperless-ngx admin account and OCR settings for `apps.install {app: "paperless"}`.
+/// The password goes only to the node's `.env` next to the compose file.
+public struct PaperlessInput: Codable, Sendable, Hashable {
+    public var username: String
+    public var password: String
+    /// Tesseract languages, e.g. "deu+eng".
+    public var ocrLanguage: String
+    public var timeZone: String
+    enum CodingKeys: String, CodingKey { case username, password, ocrLanguage = "ocr_language", timeZone = "time_zone" }
+    public init(username: String = "admin", password: String = "", ocrLanguage: String = "eng", timeZone: String = TimeZone.current.identifier) {
+        self.username = username; self.password = password; self.ocrLanguage = ocrLanguage; self.timeZone = timeZone
     }
 }

@@ -17,6 +17,8 @@ extension MockBackend {
                 let runtime = LLMRuntime(rawValue: p["runtime"].stringValue ?? "") ?? .lmstudio
                 return try installLocalAI(node: node, runtime: runtime,
                                           quick: p["models"]["quick"].stringValue ?? "", work: p["models"]["work"].stringValue ?? "")
+            case .paperless: return try installCompose(.paperless, node: node, user: p["paperless"]["username"].stringValue ?? "admin")
+            case .zettelrobbe: return try installCompose(.zettelrobbe, node: node, user: "")
             case .unknown: throw OrbitError.invalid("unknown app")
             }
         case "apps.add_account":
@@ -96,6 +98,36 @@ extension MockBackend {
             w.installMailService(node: node, linux: linux)
             if !email.isEmpty { w.addMailAccount(email) }
             return email.isEmpty ? "Add an account to start syncing." : "\(email): Syncing 2,400 of 48,210 messages"
+        }
+        return try JSONValue(encoding: job)
+    }
+
+    private func installCompose(_ app: AppID, node: String, user: String) throws -> JSONValue {
+        if app == .paperless, mutate({ $0.config.adapters.values.contains { $0.kind == "paperless" } }) {
+            throw OrbitError.invalid("Paperless-ngx is already set up in this Orbit")
+        }
+        if app == .zettelrobbe {
+            guard let pn = mutate({ w in w.config.adapters.values.first { $0.kind == "paperless" }?.node }) else {
+                throw OrbitError.notFound("Zettelrobbe needs Paperless-ngx: install it first")
+            }
+            if pn != node { throw OrbitError.invalid("Zettelrobbe runs next to Paperless-ngx, on \(pn)") }
+        }
+        var steps = [("docker", "Check Docker"), ("files", "Write compose file"),
+                     ("pull", app == .paperless ? "Pull images" : "Pull image"), ("start", "Start containers"),
+                     ("health", "Wait for \(app.title)")]
+        if app == .paperless { steps.append(("token", "Create an API token")) }
+        steps.append(("register", "Register \(app.title)"))
+        let job = try startJob(app, node: node, title: "Installing \(app.title)", steps: steps)
+        var plan: [Plan] = [.init("docker", 0.4, done: "Docker 28.5.1"), .init("files", 0.3, done: "~/.orbit/apps/\(app.rawValue)"),
+                            .init("pull", 5, download: app == .paperless ? 820_000_000 : 610_000_000),
+                            .init("start", 1.2, done: "Compose project orbit-\(app.rawValue)"),
+                            .init("health", 2.5, done: "Answering on 127.0.0.1:\(app == .paperless ? 8000 : 3000)")]
+        if app == .paperless { plan.append(.init("token", 0.6, done: "Stored as secret `paperless_token`")) }
+        plan.append(.init("register", 0.4, done: "Service `\(app.rawValue)`"))
+        run(job, plan: plan) { w in
+            w.installComposeApp(app, node: node)
+            return app == .paperless ? "Sign in at http://\(node):8000 as \(user)"
+                                     : "Finish the setup at http://\(node):3000. Paperless-ngx and Local AI are already connected."
         }
         return try JSONValue(encoding: job)
     }
@@ -226,6 +258,7 @@ extension MockWorld {
                     ollama: .init(installed: lm?.kind == "ollama" && lm?.node == n.name,
                                   running: lm?.kind == "ollama" && lm?.node == n.name, managed: lm?.kind == "ollama", downloadable: true)),
                 mail: .init(binary: "/usr/local/bin/orbit-mail"),
+                docker: .init(available: true, version: mac ? "29.8.2" : "28.5.1"),
                 jobs: appJobs.values.filter { $0.node == n.name }.sorted { $0.startedMs > $1.startedMs })
         }
     }
@@ -272,6 +305,24 @@ extension MockWorld {
                              "last_sync_ms": .number(Double(Clock.nowMs)), "last_error": .null])
     }
 
+    mutating func installComposeApp(_ app: AppID, node: String) {
+        let port = app == .paperless ? 8000 : 3000
+        let spec = ServiceSpec(name: app.rawValue, node: node,
+                               runtime: .compose(file: "~/.orbit/apps/\(app.rawValue)/compose.yml", project: "orbit-\(app.rawValue)",
+                                                 main: app == .paperless ? "webserver" : "zettelrobbe"),
+                               webUI: "http://{host}:\(port)", adapter: app == .paperless ? "paperless" : "",
+                               description: app.summary, icon: app.symbol)
+        services.removeAll { $0.spec.name == app.rawValue }
+        services.append(ServiceSim(spec: spec, state: .running, detail: "2 containers running", cpu: 3, cpuBase: 3, mem: 600_000_000,
+                                   rx: 10_000, tx: 5_000, since: Clock.nowMs / 1000, health: "ok"))
+        config.services[app.rawValue] = spec
+        if app == .paperless {
+            config.adapters["paperless"] = AdapterConfig(kind: "paperless", service: "paperless", node: node,
+                                                         settings: ["base_url": "http://127.0.0.1:8000", "token_secret": "paperless_token"])
+        }
+        emit("config.changed", node: node, [:])
+    }
+
     mutating func installLocalAI(node: String, runtime: LLMRuntime) {
         let old = localAIAdapter?.service ?? ""
         for (id, a) in config.adapters where a.kind == "lmstudio" || a.kind == "ollama" { config.adapters[id] = nil }
@@ -291,6 +342,10 @@ extension MockWorld {
     }
 
     mutating func removeApp(_ app: AppID) {
+        if let s = app.serviceName {
+            config.services[s] = nil
+            services.removeAll { $0.spec.name == s }
+        }
         let ids = config.adapters.filter { app.adapterKinds.contains($0.value.kind) }
         for (id, a) in ids {
             config.adapters[id] = nil

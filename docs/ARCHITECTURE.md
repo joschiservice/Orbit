@@ -106,7 +106,7 @@ node with `anchor = true` in config.
 | `mail.setup` | `{bin?, listen?, print?}` → `{runtime, bin, unit_path, unit, token_secret, token_created, logs, node}`: installs and starts orbit-mail on the serving node (launchd `dev.orbit.mail` / systemd `orbit-mail.service`) and generates `mail_api_token` in its `secrets.toml`; `print` only renders the unit. Sent by `orbit mail setup`, which then registers service and adapter `mail` |
 | `mail.set_secrets` | `{secrets?: {name: value}, remove?: [name]}` → `{node, secrets, removed}`: writes/removes `mail_*` secrets (never `mail_api_token`) in the serving node's `secrets.toml`. Sent by `orbit mail account add/rm` to the mail node |
 | `apps.probe` | `{}` → `NodeApps` (this node: LLM runtimes found, orbit-mail binary, jobs; see "Apps") |
-| `apps.install` | `{app: "mail"\|"llm", runtime?, account?, models?, bin?}` → `Job` (starts a background install on this node) |
+| `apps.install` | `{app: "mail"\|"llm"\|"paperless"\|"zettelrobbe", runtime?, account?, models?, bin?, paperless?: {username, password, ocr_language, time_zone}}` → `Job` (starts a background install on this node) |
 | `apps.add_account` | `{account}` → `Job` (connect another mailbox; Mail must run on this node) |
 | `apps.models` | `{runtime?}` → `{runtime, reachable, error?, downloaded: [{id, title, size_bytes, loaded, format}], suggested: [{id, title, note}]}` |
 | `apps.set_models` | `{quick?, work?}` → `Job` (download missing models, then switch the tiers) |
@@ -360,7 +360,7 @@ Implementation notes (`orbit-agent/src/ambient.rs`):
 
 Apps are Orbit-managed services with an adapter that the app can browse, install and
 remove (the Apps tab; `crates/orbit-agent/src/apps.rs`). Every node serves `apps.*` about
-itself; the client routes by `node`. Two apps so far:
+itself; the client routes by `node`. Apps:
 
 * `mail`: installs orbit-mail as a launchd job / systemd unit (`mail.setup`), waits for
   `/v1/health`, registers service + adapter `mail`, and optionally connects a first
@@ -379,7 +379,34 @@ itself; the client routes by `node`. Two apps so far:
     / systemd `orbit-ollama.service` on `127.0.0.1:11434`; an Ollama that is already
     running is adopted instead. Models download via `POST /api/pull` (NDJSON progress).
   * Tier models are downloaded first and only then written to `models.{quick,work}.model`,
-    so the assistant keeps working during a download.
+    so the assistant keeps working during a download. Without explicit models, models
+    already downloaded are preferred. LM Studio's download API sometimes answers
+    "failed" while it keeps downloading; the job then follows the model folder in
+    `~/.lmstudio/models` until the model is listed (gives up after 2 min without progress).
+* `paperless` and `zettelrobbe` run in Docker (`apps_compose.rs`): Orbit writes
+  `ORBIT_HOME/apps/<app>/compose.yml` and a `.env` (0600, the app's secrets), pulls the
+  images with byte progress (Docker API), runs `docker compose up -d` as project
+  `orbit-<app>` and registers a `compose` service. Ports are published only on 127.0.0.1
+  and the node's advertised (tailnet) IP. Removing runs `docker compose down`; volumes stay.
+  * Paperless-ngx (`webserver` + Redis, SQLite, port 8000): the admin account from the
+    install sheet is created on first start; Orbit then gets a token (`POST /api/token/`)
+    into the `paperless_token` secret and registers the `paperless` adapter.
+  * Zettelrobbe (port 3000) runs on the Paperless node. It joins `orbit-paperless_default`
+    (`PAPERLESS_API_URL=http://webserver:8000`) or, for a Paperless not installed by Orbit,
+    uses the adapter's URL with `127.0.0.1` → `host.docker.internal`. With Local AI it
+    uses provider `custom` against the LLM gateway (below), model `quick`. Its login is
+    created in its own setup page (`ALLOW_REMOTE_SETUP=yes`, reachable on the tailnet).
+
+### LLM gateway (`llm_gateway.rs`)
+
+Every agent serves an OpenAI-compatible endpoint for apps in containers on its node:
+`127.0.0.1:7481` (Docker Desktop forwards `host.docker.internal` there) and, on Linux, the
+`docker0` address (`host-gateway`). `GET /v1/models` lists `quick`, `work` and the
+configured model names; `POST /v1/chat/completions` (text + `image_url` parts,
+`response_format` json_schema/json_object, `stream` answered as one SSE chunk) becomes an
+`llm.chat` call routed across the mesh, so the model can run on another node. Requests
+need `Authorization: Bearer <llm_gateway_token>` (node secret, created when an app that
+uses it is installed). `ORBIT_NO_LLM_GATEWAY=1` disables it.
 
 Installs run as background jobs (in memory; one running job per app and node):
 

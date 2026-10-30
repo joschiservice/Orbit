@@ -135,7 +135,7 @@ impl Jobs {
 
 /// Handle a job body uses to report progress.
 pub(crate) struct Run {
-    core: Arc<Core>,
+    pub(crate) core: Arc<Core>,
     id: String,
     last_emit: Mutex<Option<Instant>>,
 }
@@ -213,16 +213,18 @@ impl Run {
     }
 }
 
-fn app_title(app: &str) -> &'static str {
+pub(crate) fn app_title(app: &str) -> &'static str {
     match app {
         MAIL => "Mail",
         LLM => "Local AI",
+        crate::apps_compose::PAPERLESS => "Paperless-ngx",
+        crate::apps_compose::ZETTELROBBE => "Zettelrobbe",
         _ => "App",
     }
 }
 
 /// Start `body` as a background job with the given steps.
-fn start<F, Fut>(core: &Arc<Core>, app: &str, title: String, steps: Vec<(&str, String)>, body: F) -> Result<Job>
+pub(crate) fn start<F, Fut>(core: &Arc<Core>, app: &str, title: String, steps: Vec<(&str, String)>, body: F) -> Result<Job>
 where
     F: FnOnce(Arc<Run>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = Result<String>> + Send + 'static,
@@ -341,6 +343,8 @@ pub struct InstallParams {
     pub models: Option<ModelsInput>,
     /// `mail`: orbit-mail binary path on this node (default: next to orbit-agent).
     pub bin: Option<String>,
+    /// `paperless`: admin account, OCR languages, time zone.
+    pub paperless: Option<crate::apps_compose::PaperlessInput>,
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -378,8 +382,10 @@ impl Core {
                     serde_json::from_value(p).map_err(|e| OrbitError::invalid(format!("bad params: {e}")))?;
                 let job = match p.app.as_str() {
                     MAIL => install_mail(&core, p)?,
+                    crate::apps_compose::PAPERLESS => crate::apps_compose::install_paperless(&core, p.paperless.unwrap_or_default())?,
+                    crate::apps_compose::ZETTELROBBE => crate::apps_compose::install_zettelrobbe(&core)?,
                     LLM => install_llm(&core, p).await?,
-                    a => return Err(OrbitError::invalid(format!("unknown app {a:?} (mail, llm)"))),
+                    a => return Err(OrbitError::invalid(format!("unknown app {a:?} (mail, llm, paperless, zettelrobbe)"))),
                 };
                 Ok(serde_json::to_value(job)?)
             }
@@ -412,11 +418,11 @@ impl Core {
 
 // ---------------------------------------------------------------- probe
 
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-fn http(timeout: Duration) -> reqwest::Client {
+pub(crate) fn http(timeout: Duration) -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(3).min(timeout))
         .timeout(timeout)
@@ -424,7 +430,7 @@ fn http(timeout: Duration) -> reqwest::Client {
         .unwrap_or_default()
 }
 
-async fn reachable(url: &str) -> bool {
+pub(crate) async fn reachable(url: &str) -> bool {
     matches!(http(Duration::from_millis(1500)).get(url).send().await, Ok(r) if r.status().is_success())
 }
 
@@ -491,7 +497,9 @@ async fn probe(core: &Arc<Core>) -> Value {
     let managed = managed_ollama(core);
     let system = system_ollama();
     let mail_bin = mail_setup::find_bin(None).ok();
+    let docker = core.services.docker_version().await.ok();
     json!({
+        "docker": { "available": docker.is_some(), "version": docker },
         "node": core.node_name,
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
@@ -519,15 +527,15 @@ async fn probe(core: &Arc<Core>) -> Value {
 
 // ---------------------------------------------------------------- shared helpers
 
-fn edit(core: &Core, ops: Vec<EditOp>, message: impl Into<String>) -> Result<()> {
+pub(crate) fn edit(core: &Core, ops: Vec<EditOp>, message: impl Into<String>) -> Result<()> {
     core.config.edit(ConfigEdit { ops, message: message.into() })
 }
 
-fn path(parts: &[&str]) -> Vec<String> {
+pub(crate) fn path(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
 }
 
-async fn wait_until<F, Fut>(timeout: Duration, mut f: F) -> bool
+pub(crate) async fn wait_until<F, Fut>(timeout: Duration, mut f: F) -> bool
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = bool>,
@@ -544,6 +552,10 @@ where
     }
 }
 
+pub(crate) fn uid_string() -> String {
+    uid()
+}
+
 fn uid() -> String {
     std::process::Command::new("id")
         .arg("-u")
@@ -553,7 +565,7 @@ fn uid() -> String {
         .unwrap_or_else(|| "501".into())
 }
 
-async fn sh(program: &str, args: &[&str], timeout: Duration) -> Result<String> {
+pub(crate) async fn sh(program: &str, args: &[&str], timeout: Duration) -> Result<String> {
     let fut = tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).output();
     let out = tokio::time::timeout(timeout, fut)
         .await
@@ -602,7 +614,7 @@ pub(crate) fn fmt_bytes(b: u64) -> String {
     }
 }
 
-fn of_bytes(done: u64, total: u64) -> String {
+pub(crate) fn of_bytes(done: u64, total: u64) -> String {
     if total == 0 {
         return fmt_bytes(done);
     }
@@ -1374,7 +1386,7 @@ fn install_ollama_unit(bin: &str, home: &str) -> Result<Runtime> {
 }
 
 /// Remove a launchd job / systemd unit Orbit installed (data stays).
-fn uninstall_unit(runtime: &Runtime) -> Result<()> {
+pub(crate) fn uninstall_unit(runtime: &Runtime) -> Result<()> {
     match runtime {
         Runtime::Launchd { label, plist } => {
             let target = format!("gui/{}/{label}", uid());
@@ -1584,7 +1596,7 @@ async fn follow_lmstudio_download(run: &Run, step: &str, model: &str, total_hint
     }
 }
 
-fn frac(done: u64, total: u64) -> f64 {
+pub(crate) fn frac(done: u64, total: u64) -> f64 {
     if total == 0 {
         0.0
     } else {
@@ -1690,8 +1702,8 @@ async fn models(core: &Core, runtime: Option<String>) -> Value {
 // ---------------------------------------------------------------- remove
 
 async fn remove(core: &Arc<Core>, app: &str) -> Result<Value> {
-    if !matches!(app, MAIL | LLM) {
-        return Err(OrbitError::invalid(format!("unknown app {app:?} (mail, llm)")));
+    if !matches!(app, MAIL | LLM | crate::apps_compose::PAPERLESS | crate::apps_compose::ZETTELROBBE) {
+        return Err(OrbitError::invalid(format!("unknown app {app:?} (mail, llm, paperless, zettelrobbe)")));
     }
     if let Some(j) = core.apps.running_for(app) {
         cancel(core, &j.id)?;
@@ -1701,6 +1713,7 @@ async fn remove(core: &Arc<Core>, app: &str) -> Result<Value> {
     if let Some(s) = &spec {
         if s.node == core.node_name {
             let rt = s.runtime.clone();
+            crate::apps_compose::down(&rt).await?;
             tokio::task::spawn_blocking(move || uninstall_unit(&rt)).await.map_err(|e| OrbitError::internal(e.to_string()))??;
         }
     }

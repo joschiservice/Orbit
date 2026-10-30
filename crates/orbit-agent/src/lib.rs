@@ -18,10 +18,12 @@
 pub mod agent;
 pub mod ambient;
 pub mod apps;
+pub mod apps_compose;
 pub mod builtins;
 pub mod context;
 pub mod gate;
 pub mod handler;
+pub mod llm_gateway;
 pub mod local_join;
 pub mod mail_setup;
 pub mod mesh;

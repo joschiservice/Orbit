@@ -163,6 +163,14 @@ public final class OrbitAPI: Sendable {
         try await call("apps.install", ["app": "llm", "node": .string(node), "runtime": .string(runtime.rawValue),
                                         "models": ["quick": .string(quick), "work": .string(work)]])
     }
+    /// Install Paperless-ngx (Docker) on `node` with an admin account.
+    public func installPaperless(node: String, _ input: PaperlessInput) async throws -> AppJob {
+        try await call("apps.install", ["app": "paperless", "node": .string(node), "paperless": try JSONValue(encoding: input)])
+    }
+    /// Install Zettelrobbe next to Paperless-ngx (connected to it and to Local AI).
+    public func installZettelrobbe(node: String) async throws -> AppJob {
+        try await call("apps.install", ["app": "zettelrobbe", "node": .string(node)])
+    }
     /// Connect another mailbox to the installed Mail app.
     public func addMailAccount(_ account: MailAccountInput) async throws -> AppJob {
         try await call("apps.add_account", ["app": "mail", "account": try JSONValue(encoding: account)])

@@ -237,6 +237,43 @@ impl DockerConn {
         ))
     }
 
+    /// Engine version (also checks the daemon is reachable).
+    pub(crate) async fn version(&self) -> Result<String> {
+        let d = self.client()?;
+        let v = d.version().await.map_err(|e| self.err(e, "docker version"))?;
+        Ok(v.version.unwrap_or_default())
+    }
+
+    /// Pull `image`, calling `progress(done, total)` with bytes summed over its layers
+    /// (`total` grows as layers are announced).
+    pub(crate) async fn pull_progress(&self, image: &str, progress: &mut (dyn FnMut(u64, u64) + Send)) -> Result<()> {
+        let d = self.client()?;
+        let (from_image, tag) = split_image_ref(image);
+        let opts = CreateImageOptions { from_image, tag, ..Default::default() };
+        let mut layers: HashMap<String, (u64, u64)> = HashMap::new();
+        let mut s = d.create_image(Some(opts), None, None);
+        while let Some(item) = s.next().await {
+            let info = item.map_err(|e| self.err(e, &format!("pull {image}")))?;
+            if let Some(err) = info.error {
+                bail!("pull {image}: {err}");
+            }
+            let (Some(id), Some(detail)) = (info.id, info.progress_detail) else { continue };
+            let status = info.status.unwrap_or_default();
+            let entry = layers.entry(id).or_default();
+            if let (Some(cur), Some(total)) = (detail.current, detail.total) {
+                if status.starts_with("Downloading") && total > 0 {
+                    *entry = (cur.max(0) as u64, total as u64);
+                }
+            }
+            if status.starts_with("Download complete") || status.starts_with("Pull complete") || status.starts_with("Already exists") {
+                entry.0 = entry.1;
+            }
+            let (done, total) = layers.values().fold((0, 0), |a, (d, t)| (a.0 + d, a.1 + t));
+            progress(done, total);
+        }
+        Ok(())
+    }
+
     async fn pull(&self, image: &str) -> Result<()> {
         let d = self.client()?;
         let (from_image, tag) = split_image_ref(image);

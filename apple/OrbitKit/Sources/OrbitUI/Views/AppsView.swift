@@ -13,7 +13,7 @@ public struct AppsView: View {
     public init() {}
 
     private var compact: Bool { sizeClass == .compact }
-    private let catalog: [AppID] = [.llm, .mail]
+    private let catalog: [AppID] = [.llm, .mail, .paperless, .zettelrobbe]
     private var installed: [AppID] { catalog.filter { model.isInstalled($0) } }
     private var available: [AppID] { catalog.filter { !model.isInstalled($0) } }
 
@@ -211,6 +211,9 @@ struct AppTile: View {
             let n = mailAccountCount(model)
             Text(n == 0 ? "No accounts yet" : n == 1 ? "1 account" : "\(n) accounts")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
+        } else if app == .zettelrobbe {
+            Text(model.isInstalled(.llm) ? "Uses Local AI · tags new documents" : "Tags new documents")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
         }
     }
 
@@ -223,6 +226,13 @@ struct AppTile: View {
                     Text("LM Studio found on ") + Text(n.node).foregroundStyle(.primary)
                 } else {
                     Text("Ollama, installed by Orbit")
+                }
+            case .paperless: Text("Runs in Docker"); Text("OCR in your languages")
+            case .zettelrobbe:
+                if model.isInstalled(.paperless) {
+                    Text("Connects to Paperless-ngx") + Text(model.isInstalled(.llm) ? " and Local AI" : "")
+                } else {
+                    Text("Needs Paperless-ngx first")
                 }
             case .unknown: EmptyView()
             }
@@ -359,6 +369,7 @@ struct AppInspector: View {
                     switch app {
                     case .llm: LocalAIDetails()
                     case .mail: MailDetails()
+                    case .paperless, .zettelrobbe: WebAppDetails(app: app)
                     case .unknown: EmptyView()
                     }
                     actions
@@ -372,9 +383,7 @@ struct AppInspector: View {
         .confirmationDialog("Remove \(app.title)?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove \(app.title)", role: .destructive) { Task { await model.remove(app) } }
         } message: {
-            Text(app == .mail
-                 ? "Orbit stops orbit-mail and forgets its accounts. Archived mail stays on \(model.appNode(app) ?? "the node")."
-                 : "Orbit stops managing the model runtime. Downloaded models stay on disk.")
+            Text(removeMessage)
         }
     }
 
@@ -414,8 +423,23 @@ struct AppInspector: View {
         }
     }
 
+    private var removeMessage: String {
+        let node = model.appNode(app) ?? "the node"
+        switch app {
+        case .mail: return "Orbit stops orbit-mail and forgets its accounts. Archived mail stays on \(node)."
+        case .llm: return "Orbit stops managing the model runtime. Downloaded models stay on disk."
+        case .paperless: return "Orbit stops the containers and unregisters Paperless-ngx. Its documents stay in Docker volumes on \(node)."
+        case .zettelrobbe: return "Orbit stops the container. Its data stays in a Docker volume on \(node)."
+        case .unknown: return ""
+        }
+    }
+
     private func nodeNote(_ n: NodeApps) -> String {
         switch app {
+        case .paperless: return n.docker.available ? "Docker \(n.docker.version ?? "")" : "No Docker"
+        case .zettelrobbe:
+            if !n.docker.available { return "No Docker" }
+            return model.appNode(.paperless) == n.node ? "Runs here, next to Paperless" : "—"
         case .mail: return n.mail.binary == nil ? "orbit-mail not found" : "Ready"
         case .llm:
             if n.runtimes.lmstudio.installed { return "LM Studio found" }
@@ -435,6 +459,10 @@ struct AppInspector: View {
                 .buttonStyle(PillButtonStyle())
             }
             #endif
+            if let svc = model.appService(app), let url = model.webURL(for: svc), app.needsDocker {
+                Link("Open \(app.title)", destination: url)
+                    .buttonStyle(PillButtonStyle(prominent: true))
+            }
             if let svc = model.appService(app) {
                 Button("Logs") {
                     model.screen = .mission
@@ -729,6 +757,7 @@ struct InstallSheet: View {
     @State private var work = ""
     @State private var models: LocalModels?
     @State private var account = MailAccountInput()
+    @State private var paperless = PaperlessInput(ocrLanguage: InstallSheet.defaultOCR)
     @State private var jobID: String?
     @State private var busy = false
 
@@ -748,7 +777,7 @@ struct InstallSheet: View {
                 AppIcon(app: app, size: 38)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(job?.title ?? "Install \(app.title)").font(.system(size: 20, weight: .semibold))
-                    Text(app == .mail ? "orbit-mail · IMAP sync, search and archive" : "Model runtime for the assistant and tasks")
+                    Text(sheetSubtitle)
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
@@ -761,6 +790,8 @@ struct InstallSheet: View {
                         nodePicker
                         if app == .llm { runtimePicker; modelPickers }
                         if app == .mail { mailAccount }
+                        if app == .paperless { paperlessForm }
+                        if app == .zettelrobbe { zettelrobbeSummary }
                     }
                 }
             }
@@ -804,6 +835,8 @@ struct InstallSheet: View {
         case .llm:
             if let n = nodes.first(where: { $0.runtimes.lmstudio.installed }) { return n.node }
             return nodes.max { (model.node($0.node)?.metrics?.memTotal ?? 0) < (model.node($1.node)?.metrics?.memTotal ?? 0) }?.node
+        case .paperless: return (nodes.first { $0.anchor && $0.docker.available } ?? nodes.first { $0.docker.available })?.node
+        case .zettelrobbe: return model.appNode(.paperless)
         case .unknown: return nil
         }
     }
@@ -817,6 +850,12 @@ struct InstallSheet: View {
             let mem = model.node(n.node)?.metrics.map { Fmt.shortBytes($0.memTotal) + " memory" } ?? ""
             let found = n.runtimes.lmstudio.installed ? "LM Studio found" : n.runtimes.ollama.installed ? "Ollama found" : ""
             return [found, mem].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .paperless:
+            guard n.docker.available else { return "Docker isn't installed or running" }
+            return n.anchor ? "Always on · Docker \(n.docker.version ?? "")" : "Docker \(n.docker.version ?? "")"
+        case .zettelrobbe:
+            if model.appNode(.paperless) != n.node { return "Paperless-ngx runs elsewhere" }
+            return n.docker.available ? "Next to Paperless-ngx" : "Docker isn't running"
         case .unknown: return ""
         }
     }
@@ -864,6 +903,66 @@ struct InstallSheet: View {
                 }
             }
             .labelsHidden()
+        }
+    }
+
+    private var sheetSubtitle: String {
+        switch app {
+        case .mail: "orbit-mail · IMAP sync, search and archive"
+        case .llm: "Model runtime for the assistant and tasks"
+        case .paperless: "Document archive with OCR · runs in Docker"
+        case .zettelrobbe: "AI tagging and OCR rescue for Paperless-ngx · runs in Docker"
+        case .unknown: ""
+        }
+    }
+
+    /// Tesseract code for the device language plus English.
+    static var defaultOCR: String {
+        let map = ["de": "deu", "fr": "fra", "es": "spa", "it": "ita", "nl": "nld", "pt": "por", "pl": "pol", "sv": "swe", "da": "dan"]
+        let lang = Locale.current.language.languageCode?.identifier ?? "en"
+        return map[lang].map { "\($0)+eng" } ?? "eng"
+    }
+
+    private var paperlessForm: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionLabel(title: "Admin account")
+            HStack(spacing: 8) {
+                SheetField(label: "User name") {
+                    TextField("", text: $paperless.username, prompt: Text("admin").foregroundStyle(.tertiary)).autocorrectionDisabled()
+                }
+                SheetField(label: "Password") {
+                    SecureField("", text: $paperless.password, prompt: Text("at least 8 characters").foregroundStyle(.tertiary))
+                }
+            }
+            HStack(spacing: 8) {
+                SheetField(label: "OCR languages") {
+                    TextField("", text: $paperless.ocrLanguage, prompt: Text("deu+eng").foregroundStyle(.tertiary)).autocorrectionDisabled()
+                }
+                SheetField(label: "Time zone") {
+                    TextField("", text: $paperless.timeZone).autocorrectionDisabled()
+                }
+            }
+            Note(text: "You sign in to Paperless-ngx with this account. The password stays on \(node.isEmpty ? "the node" : node); Orbit keeps only an API token there for the assistant.")
+        }
+    }
+
+    private var zettelrobbeSummary: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(title: "Connects to")
+            connection("Paperless-ngx", ok: model.isInstalled(.paperless),
+                       detail: model.appNode(.paperless).map { "on \($0), with its API token" } ?? "install it first")
+            connection("Local AI", ok: model.isInstalled(.llm),
+                       detail: model.isInstalled(.llm) ? "through Orbit (quick model), wherever it runs" : "not installed: choose a provider in Zettelrobbe's setup")
+            Note(text: "After the install, open Zettelrobbe once to create its login. Its setup page is reachable only from your tailnet.")
+        }
+    }
+
+    private func connection(_ title: String, ok: Bool, detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: ok ? "checkmark.circle.fill" : "circle.dashed")
+                .foregroundStyle(ok ? OrbitTheme.running : .secondary)
+            Text(title).font(.system(size: 13, weight: .medium))
+            Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
         }
     }
 
@@ -923,6 +1022,11 @@ struct InstallSheet: View {
             if runtime == .lmstudio && model.probe(node)?.runtimes.lmstudio.installed != true { return false }
             if runtime == .ollama, let p = model.probe(node)?.runtimes.ollama, !p.installed && !p.downloadable { return false }
             return !quick.isEmpty && !work.isEmpty
+        case .paperless:
+            return model.probe(node)?.docker.available == true && paperless.password.count >= 8
+                && !paperless.password.contains("'") && !paperless.username.trimmingCharacters(in: .whitespaces).isEmpty
+        case .zettelrobbe:
+            return model.probe(node)?.docker.available == true && model.appNode(.paperless) == node
         case .unknown: return false
         }
     }
@@ -986,6 +1090,8 @@ struct InstallSheet: View {
             // Runtime not running yet: let the agent choose once it can see what's downloaded.
             let known = models?.reachable == true
             job = await model.installLocalAI(node: node, runtime: runtime, quick: known ? quick : "", work: known ? work : "")
+        case .paperless: job = await model.installPaperless(node: node, paperless)
+        case .zettelrobbe: job = await model.installZettelrobbe(node: node)
         case .unknown: job = nil
         }
         if let job { jobID = job.id }
@@ -1148,5 +1254,79 @@ struct AddMailAccountSheet: View {
         .frame(width: 520, height: 420)
         #endif
         .background(Color(red: 0.11, green: 0.118, blue: 0.149))
+    }
+}
+
+// MARK: - Docker apps
+
+struct WebAppDetails: View {
+    @Environment(AppModel.self) private var model
+    let app: AppID
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if app == .paperless, let g = model.glance(for: model.appService(.paperless)?.name ?? "paperless") {
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionLabel(title: "Archive")
+                    GlanceRow(glance: g)
+                }
+            }
+            if app == .zettelrobbe {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel(title: "Connected to")
+                    row("Paperless-ngx", model.isInstalled(.paperless) ? "on \(model.appNode(.paperless) ?? "?")" : "Not installed")
+                    row("AI", model.isInstalled(.llm) ? "Local AI via Orbit (quick model)" : "Set in Zettelrobbe")
+                }
+            }
+            if let svc = model.appService(app) {
+                VStack(alignment: .leading, spacing: 4) {
+                    SectionLabel(title: "Service")
+                    if let url = model.webURL(for: svc) { row("Address", url.absoluteString) }
+                    row("Runtime", "Docker Compose · orbit-\(app.rawValue)")
+                    if svc.memBytes > 0 { row("Memory", Fmt.shortBytes(svc.memBytes)) }
+                    if !svc.detail.isEmpty { row("Status", svc.detail) }
+                }
+            }
+        }
+    }
+
+    private func row(_ k: String, _ v: String) -> some View {
+        HStack {
+            Text(k).font(.system(size: 12.5))
+            Spacer()
+            Text(v).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+/// Labeled text field used in install sheets.
+struct SheetField<Content: View>: View {
+    let label: String
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
+            content
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.09)))
+        }
+    }
+}
+
+/// Small explanatory box with a lock.
+struct Note: View {
+    let text: String
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(text).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 }

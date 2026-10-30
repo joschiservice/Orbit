@@ -164,6 +164,16 @@ impl ServiceManager {
         }
     }
 
+    /// Docker engine version; errors when Docker isn't installed or not running.
+    pub async fn docker_version(&self) -> anyhow::Result<String> {
+        self.inner.docker.version().await
+    }
+
+    /// Pull an image with byte progress (`done`, `total` over all layers).
+    pub async fn pull_image(&self, image: &str, mut progress: impl FnMut(u64, u64) + Send) -> anyhow::Result<()> {
+        self.inner.docker.pull_progress(image, &mut progress).await
+    }
+
     /// Per-service resource usage, or `None` if unsupported or not running.
     pub async fn metrics(&self, spec: &ServiceSpec) -> Option<ServiceMetrics> {
         let mut m = match &spec.runtime {

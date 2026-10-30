@@ -265,12 +265,15 @@ the share extension and the shared app group, all need signing: set `DEVELOPMENT
 in `apple/project.yml` and rerun `xcodegen generate`. The push topic is the iOS bundle
 id, `dev.orbit.ios`.
 
-**Apps.** The Apps tab (iPhone: Settings → Apps) installs Mail and Local AI on a node of
-your choice and shows each install step live, also as a notification that updates in
+**Apps.** The Apps tab (iPhone: Settings → Apps) installs Mail, Local AI, Paperless-ngx
+and Zettelrobbe on a node of your choice and shows each install step live, also as a notification that updates in
 place. Local AI uses LM Studio when a node has it (Orbit opens it and starts its server)
 or downloads and runs Ollama; pick the quick and work models there and Orbit downloads
 the missing ones before switching. Mail needs the `orbit-mail` binary on that node
 (`deploy/install.sh` installs it); the account password goes only to that node.
+Paperless-ngx and Zettelrobbe need Docker on their node. Zettelrobbe is connected to
+Paperless and, through an OpenAI-compatible endpoint the agent serves for containers
+(`127.0.0.1:7481`), to Local AI wherever it runs; you only create its login.
 
 Development switches (environment variables or launch arguments): `ORBIT_MOCK=1` forces
 the mock backend, `ORBIT_DATA_DIR` uses a different identity/replica directory, and

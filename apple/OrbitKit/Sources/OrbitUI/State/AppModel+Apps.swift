@@ -12,10 +12,14 @@ extension AppModel {
             .map { ($0.key, $0.value) }
     }
 
-    public func isInstalled(_ app: AppID) -> Bool { adapter(for: app) != nil }
+    public func isInstalled(_ app: AppID) -> Bool {
+        if let s = app.serviceName { return config.services[s] != nil }
+        return adapter(for: app) != nil
+    }
 
     /// Service backing an installed app.
     public func appService(_ app: AppID) -> ServiceState? {
+        if let s = app.serviceName { return service(s) }
         guard let a = adapter(for: app) else { return nil }
         let name = a.config.service.isEmpty ? a.id : a.config.service
         return service(name)
@@ -23,6 +27,7 @@ extension AppModel {
 
     /// Node an installed app runs on.
     public func appNode(_ app: AppID) -> String? {
+        if let s = app.serviceName { return config.services[s]?.node }
         guard let a = adapter(for: app) else { return nil }
         if !a.config.node.isEmpty { return a.config.node }
         return config.services[a.config.service]?.node
@@ -72,6 +77,16 @@ extension AppModel {
     @discardableResult
     public func installLocalAI(node: String, runtime: LLMRuntime, quick: String, work: String) async -> AppJob? {
         await start { try await self.api.installLocalAI(node: node, runtime: runtime, quick: quick, work: work) }
+    }
+
+    @discardableResult
+    public func installPaperless(node: String, _ input: PaperlessInput) async -> AppJob? {
+        await start { try await self.api.installPaperless(node: node, input) }
+    }
+
+    @discardableResult
+    public func installZettelrobbe(node: String) async -> AppJob? {
+        await start { try await self.api.installZettelrobbe(node: node) }
     }
 
     @discardableResult
