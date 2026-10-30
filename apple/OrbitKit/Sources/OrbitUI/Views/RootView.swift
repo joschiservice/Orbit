@@ -211,6 +211,8 @@ private struct PaletteButton: ViewModifier {
 
 /// First run: not enrolled.
 struct WelcomeView: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
@@ -223,14 +225,33 @@ struct WelcomeView: View {
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: 460)
-                Form { EnrollmentForm() }
-                    .formStyle(.grouped)
-                    .frame(maxWidth: 520, minHeight: 260)
-                    .scrollDisabled(true)
+                switch model.localJoin {
+                case .joining(let node):
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Connecting to \(node), the Orbit agent on this Mac…")
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 8)
+                case .failed(let message):
+                    Label("Couldn’t connect to the agent on this Mac: \(message)", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(OrbitTheme.starting)
+                        .frame(maxWidth: 520)
+                    enrollmentForm
+                case .idle:
+                    enrollmentForm
+                }
             }
             .padding()
             .frame(maxWidth: .infinity)
         }
         .orbitBackground()
+    }
+
+    private var enrollmentForm: some View {
+        Form { EnrollmentForm() }
+            .formStyle(.grouped)
+            .frame(maxWidth: 520, minHeight: 260)
+            .scrollDisabled(true)
     }
 }

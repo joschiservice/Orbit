@@ -241,16 +241,22 @@ xcodebuild -project Orbit.xcodeproj -scheme Orbit -destination 'platform=macOS' 
 open build/dd/Build/Products/Debug/Orbit.app
 ```
 
-**3. Enroll the app** (once per device):
+**3. Enroll the app.** If the agent on this Mac holds the owner key (it ran `orbit init`),
+there is nothing to do: the agent keeps a one-time client token in
+`~/.orbit/local-join.json` (readable only by you, rotated after use), and the app joins
+with it on first launch. Set `ORBIT_NO_LOCAL_JOIN=1` on the agent to turn this off.
+
+Otherwise, create a token on the owner node and paste it under **Settings → Join your Orbit**:
 
 ```sh
 orbit enroll mac-app --client      # prints a one-time token
 ```
 
-In the app, paste the token under **Settings → Join your Orbit**. The app connects to
-your nodes, and Mission Control shows them with live metrics. Its device key and config
-replica live in the app group container, or in `~/Library/Application Support/dev.orbit/`
-for unsigned builds.
+The app connects to your nodes, and Mission Control shows them with live metrics. Its
+device key and config replica live in the app group container
+(`~/Library/Group Containers/<TEAM>.dev.orbit/orbit`), or in
+`~/Library/Application Support/dev.orbit/` for unsigned builds. If the app shows
+"Simulated Orbit", `log stream --predicate 'subsystem == "dev.orbit"'` says why.
 
 **iPhone:** select the `OrbitiOS` scheme and your phone (the phone needs Tailscale).
 Enroll it with `orbit enroll iphone --client`, or create the invite in the Mac app's

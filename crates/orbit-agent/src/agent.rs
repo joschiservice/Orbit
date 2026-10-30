@@ -295,6 +295,7 @@ impl AgentBuilder {
         tasks.push(tokio::spawn(core.clone().reconcile_loop()));
         tasks.push(tokio::spawn(core.clone().metrics_loop()));
         tasks.push(tokio::spawn(crate::mesh::run(core.clone())));
+        tasks.push(tokio::spawn(crate::local_join::run(core.clone(), local_addr)));
         if scheduler {
             if let Some(h) = core.assistant.get().and_then(|rt| rt.start_scheduler()) {
                 tracing::info!("standing-task scheduler started (anchor)");
@@ -349,6 +350,9 @@ impl RunningAgent {
         tokio::time::sleep(Duration::from_millis(100)).await;
         for t in &self.tasks {
             t.abort();
+        }
+        if self.core.owner.is_some() {
+            let _ = std::fs::remove_file(crate::local_join::path(&self.core.paths.home));
         }
         self.server.endpoint().wait_idle().await;
     }

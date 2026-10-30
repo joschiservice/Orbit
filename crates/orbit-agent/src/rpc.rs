@@ -334,27 +334,38 @@ impl Core {
     }
 
     async fn create_token(&self, p: CreateTokenParams) -> Result<Value> {
+        let t = self
+            .issue_token(&p.name, p.kind, p.ttl_secs.unwrap_or(DEFAULT_TOKEN_TTL_SECS), None)
+            .await?;
+        Ok(json!({ "token": t.encode(), "expires_ms": t.expires_ms, "owner_key": t.owner_key }))
+    }
+
+    /// Issues a one-time join token (owner nodes only) and records its secret hash.
+    /// `addr` overrides the address the joiner dials (default: first advertise address).
+    pub(crate) async fn issue_token(
+        &self,
+        name: &str,
+        kind: DeviceKind,
+        ttl_secs: u64,
+        addr: Option<String>,
+    ) -> Result<JoinToken> {
         let owner = self
             .owner
             .as_ref()
             .ok_or_else(|| OrbitError::denied("this node does not hold owner.key"))?;
-        if p.name.trim().is_empty() {
+        if name.trim().is_empty() {
             return Err(OrbitError::invalid("name is required"));
         }
-        let addr = self
-            .advertise
-            .first()
-            .cloned()
-            .ok_or_else(|| OrbitError::unavailable("this node has no advertise address"))?;
-        let t = enroll::new_token(
-            owner,
-            &addr,
-            &self.key.id(),
-            &p.name,
-            p.kind,
-            p.ttl_secs.unwrap_or(DEFAULT_TOKEN_TTL_SECS),
-        );
-        let hash = hex::encode(Sha256::digest(t.secret.as_bytes()));
+        let addr = match addr {
+            Some(a) => a,
+            None => self
+                .advertise
+                .first()
+                .cloned()
+                .ok_or_else(|| OrbitError::unavailable("this node has no advertise address"))?,
+        };
+        let t = enroll::new_token(owner, &addr, &self.key.id(), name, kind, ttl_secs);
+        let hash = t.secret_hash();
         let (name, kind, expires) = (t.name.clone(), kind_str(t.kind).to_string(), t.expires_ms);
         self.store
             .with(move |c| {
@@ -365,7 +376,7 @@ impl Core {
                 Ok(())
             })
             .await?;
-        Ok(json!({ "token": t.encode(), "expires_ms": t.expires_ms, "owner_key": owner.id().0 }))
+        Ok(t)
     }
 
     async fn join(&self, peer: &PeerInfo, p: JoinParams) -> Result<Value> {

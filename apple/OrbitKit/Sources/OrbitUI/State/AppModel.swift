@@ -118,6 +118,10 @@ public final class AppModel {
 
     // MARK: lifecycle
 
+    /// Same-machine enrollment progress (shown on the welcome screen).
+    public enum LocalJoin: Equatable { case idle, joining(node: String), failed(String) }
+    public var localJoin: LocalJoin = .idle
+
     public func start() {
         guard eventTask == nil else { return }
         if !api.isEnrolled, let token = BackendFactory.devJoinToken {
@@ -128,6 +132,8 @@ public final class AppModel {
                     show("Joined your Orbit as \(name)")
                 } catch { report(error) }
             }
+        } else if !api.isEnrolled, backendKind == .core, let invite = LocalAgent.invite() {
+            Task { await joinLocalAgent(invite) }
         }
         eventTask = Task { [weak self] in
             guard let stream = self?.api.events(["*"]) else { return }
@@ -401,6 +407,28 @@ public final class AppModel {
         perform("Sent “\(filename)” to paperless") {
             _ = try await self.api.capture(filename: filename, data: data, title: title, tags: tags)
         }
+    }
+
+    /// Joins via the agent on this Mac. Retries with "Name (2)" etc. if the name is taken
+    /// (e.g. a previous install of the app was enrolled under it).
+    public func joinLocalAgent(_ invite: LocalAgent.Invite, name base: String = EnrollmentForm.defaultName) async {
+        localJoin = .joining(node: invite.node)
+        for attempt in 1...4 {
+            let name = attempt == 1 ? base : "\(base) (\(attempt))"
+            do {
+                try await join(token: invite.token, name: name)
+                localJoin = .idle
+                show("Connected to \(invite.node) on this Mac as \(name)")
+                return
+            } catch let e as OrbitError where e.code == .conflict {
+                continue
+            } catch {
+                LocalAgent.note("joining \(invite.node) as \(name) failed: \(error)")
+                localJoin = .failed(error.localizedDescription)
+                return
+            }
+        }
+        localJoin = .failed("Another device already uses the name “\(base)”. Enter a different name below.")
     }
 
     public func join(token: String, name: String) async throws {

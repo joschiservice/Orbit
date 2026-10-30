@@ -215,7 +215,7 @@ public struct EnrollmentForm: View {
 
     public init() {}
 
-    static var defaultName: String {
+    public static var defaultName: String {
         #if os(macOS)
         return Host.current().localizedName ?? "Mac"
         #else

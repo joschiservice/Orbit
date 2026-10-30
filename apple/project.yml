@@ -88,11 +88,15 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
+        # QUIC binds a local UDP socket, which the sandbox only allows with network.server.
+        com.apple.security.network.server: true
         com.apple.security.files.user-selected.read-only: true
         com.apple.security.device.audio-input: true
         # macOS app groups must be team-prefixed; "group." ones fail in the sandbox.
         com.apple.security.application-groups: ["$(TeamIdentifierPrefix)dev.orbit"]
         com.apple.developer.aps-environment: development
+        # Same-machine enrollment: read the local agent's one-time client token.
+        com.apple.security.temporary-exception.files.home-relative-path.read-only: ["/.orbit/local-join.json"]
     info:
       path: App/macOS/Info.plist
       properties:
