@@ -225,6 +225,7 @@ impl AgentBuilder {
             assistant: OnceLock::new(),
             notification_log: OnceLock::new(),
             secrets_stamp: Mutex::new(None),
+            apps: Default::default(),
         });
 
         let ctx = core.context();
@@ -415,6 +416,8 @@ pub struct Core {
     notification_log: OnceLock<Arc<LogNotifier>>,
     /// secrets.toml modification time last loaded (adapters rebuild on change).
     secrets_stamp: Mutex<Option<std::time::SystemTime>>,
+    /// Install jobs (`apps.*`).
+    pub(crate) apps: crate::apps::Jobs,
 }
 
 impl Core {

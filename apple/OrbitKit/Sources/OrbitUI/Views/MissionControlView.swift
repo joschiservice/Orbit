@@ -447,7 +447,7 @@ struct InspectorPanel: View {
     }
 }
 
-private struct InspectorHeader: View {
+struct InspectorHeader: View {
     let title: String
     let subtitle: String
     var leading: AnyView?

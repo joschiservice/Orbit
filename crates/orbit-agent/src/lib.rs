@@ -17,6 +17,7 @@
 
 pub mod agent;
 pub mod ambient;
+pub mod apps;
 pub mod builtins;
 pub mod context;
 pub mod gate;

@@ -265,6 +265,13 @@ the share extension and the shared app group, all need signing: set `DEVELOPMENT
 in `apple/project.yml` and rerun `xcodegen generate`. The push topic is the iOS bundle
 id, `dev.orbit.ios`.
 
+**Apps.** The Apps tab (iPhone: Settings → Apps) installs Mail and Local AI on a node of
+your choice and shows each install step live, also as a notification that updates in
+place. Local AI uses LM Studio when a node has it (Orbit opens it and starts its server)
+or downloads and runs Ollama; pick the quick and work models there and Orbit downloads
+the missing ones before switching. Mail needs the `orbit-mail` binary on that node
+(`deploy/install.sh` installs it); the account password goes only to that node.
+
 Development switches (environment variables or launch arguments): `ORBIT_MOCK=1` forces
 the mock backend, `ORBIT_DATA_DIR` uses a different identity/replica directory, and
 `ORBIT_JOIN_TOKEN` + `ORBIT_DEVICE_NAME` enroll automatically on launch.

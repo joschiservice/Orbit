@@ -7,11 +7,12 @@ import WidgetKit
 #endif
 
 public enum Screen: String, Hashable, CaseIterable, Identifiable, Sendable {
-    case mission, assistant, tasks, approvals, audit, capture, settings
+    case mission, apps, assistant, tasks, approvals, audit, capture, settings
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .mission: "Mission Control"
+        case .apps: "Apps"
         case .assistant: "Assistant"
         case .tasks: "Tasks"
         case .approvals: "Approvals"
@@ -23,6 +24,7 @@ public enum Screen: String, Hashable, CaseIterable, Identifiable, Sendable {
     public var symbol: String {
         switch self {
         case .mission: "circle.hexagongrid"
+        case .apps: "square.grid.2x2"
         case .assistant: "sparkles"
         case .tasks: "clock.arrow.2.circlepath"
         case .approvals: "checkmark.shield"
@@ -227,6 +229,8 @@ public final class AppModel {
             let title = ev.payload["title"].stringValue ?? "Document"
             show("Added to paperless: \(title)")
             Task { if let g = try? await api.glances() { glances = g } }
+        case "apps.job":
+            if let job: AppJob = try? ev.payload.decode(), !job.id.isEmpty { receive(job) }
         case let name where name.hasPrefix("lmstudio."):
             Task { if let g = try? await api.glances() { glances = g } }
         default:
@@ -461,6 +465,7 @@ public final class AppModel {
             screen = .assistant
             if let id = parts.first { activeConversationID = id; Task { await refreshConversation(id) } }
         case "tasks": screen = .tasks; selectedTaskID = parts.first
+        case "apps": screen = .apps; selectedApp = parts.first.flatMap { AppID(rawValue: $0) }
         case "approvals": screen = .approvals
         case "audit": screen = .audit
         case "capture": screen = .capture
@@ -475,6 +480,16 @@ public final class AppModel {
     }
 
     public var selectedTaskID: String?
+
+    // Apps (see AppModel+Apps.swift)
+    /// `apps.list`: what each online node has (runtimes, orbit-mail) and its jobs.
+    public var nodeApps: [NodeApps] = []
+    /// Install jobs by id, live from `apps.job` events.
+    public var jobs: [String: AppJob] = [:]
+    public var selectedApp: AppID?
+    /// Install sheet shown on the Apps tab.
+    public var installSheet: AppID?
+    @ObservationIgnored let installNotifier = InstallNotifier()
 
     // MARK: widget snapshot
 

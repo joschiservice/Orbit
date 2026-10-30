@@ -148,6 +148,43 @@ public final class OrbitAPI: Sendable {
         return try out.decode()
     }
 
+    // MARK: apps
+
+    /// `apps.probe` of every online node (runtimes found, orbit-mail binary, jobs).
+    public func apps() async throws -> [NodeApps] { try await call("apps.list") }
+    /// Install Mail on `node`, optionally with a first account.
+    public func installMail(node: String, account: MailAccountInput?) async throws -> AppJob {
+        var p: [String: JSONValue] = ["app": "mail", "node": .string(node)]
+        if let account { p["account"] = try JSONValue(encoding: account) }
+        return try await call("apps.install", .object(p))
+    }
+    /// Install Local AI on `node` with `runtime`; empty models keep the configured ones.
+    public func installLocalAI(node: String, runtime: LLMRuntime, quick: String = "", work: String = "") async throws -> AppJob {
+        try await call("apps.install", ["app": "llm", "node": .string(node), "runtime": .string(runtime.rawValue),
+                                        "models": ["quick": .string(quick), "work": .string(work)]])
+    }
+    /// Connect another mailbox to the installed Mail app.
+    public func addMailAccount(_ account: MailAccountInput) async throws -> AppJob {
+        try await call("apps.add_account", ["app": "mail", "account": try JSONValue(encoding: account)])
+    }
+    /// Downloaded and suggested models of the Local AI runtime (on its node, or `node`).
+    public func localModels(node: String? = nil, runtime: LLMRuntime? = nil) async throws -> LocalModels {
+        var p: [String: JSONValue] = ["app": "llm"]
+        if let node { p["node"] = .string(node) }
+        if let runtime { p["runtime"] = .string(runtime.rawValue) }
+        return try await call("apps.models", .object(p))
+    }
+    /// Download (if needed) and switch the tier models.
+    public func setModels(quick: String, work: String) async throws -> AppJob {
+        try await call("apps.set_models", ["app": "llm", "quick": .string(quick), "work": .string(work)])
+    }
+    public func removeApp(_ app: AppID) async throws {
+        try await perform("apps.remove", ["app": .string(app.rawValue)])
+    }
+    public func cancelJob(_ job: AppJob) async throws {
+        try await perform("apps.cancel", ["node": .string(job.node), "job": .string(job.id)])
+    }
+
     // MARK: ambient mode
 
     /// `ambient.feed` Rpc on the anchor.

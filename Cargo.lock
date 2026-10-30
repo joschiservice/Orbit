@@ -2881,6 +2881,7 @@ dependencies = [
  "orbit-services",
  "orbit-store",
  "rand 0.8.8",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",

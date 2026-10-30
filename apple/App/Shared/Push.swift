@@ -54,7 +54,9 @@ enum Push {
 final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Sendable {
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
         async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        // Install progress updates: the Apps tab already shows them while the app is open.
+        if notification.request.content.userInfo["orbit.install.progress"] as? Bool == true { return [.list] }
+        return [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

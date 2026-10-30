@@ -18,6 +18,19 @@ public struct SettingsView: View {
         @Bindable var model = model
         NavigationStack {
             Form {
+                #if os(iOS)
+                Section {
+                    NavigationLink {
+                        AppsView()
+                    } label: {
+                        LabeledContent {
+                            Text([AppID.llm, .mail].filter { model.isInstalled($0) }.map(\.title).joined(separator: ", ").nilIfEmpty ?? "None installed")
+                        } label: {
+                            Label("Apps", systemImage: Screen.apps.symbol)
+                        }
+                    }
+                }
+                #endif
                 Section("This device") {
                     LabeledContent("Name", value: model.config.devices[model.api.deviceID]?.name ?? "—")
                     LabeledContent("Device ID") {
@@ -63,10 +76,18 @@ public struct SettingsView: View {
                     Button { createInvite() } label: { Label("Invite a Device…", systemImage: "person.badge.plus") }
                 } header: { Text("Client devices") }
 
-                Section("Models") {
+                Section {
                     LabeledContent("Quick tier", value: model.config.models.quick.model)
                     LabeledContent("Work tier", value: model.config.models.work.model)
                     LabeledContent("Unload work tier after", value: Trigger.duration(model.config.models.workIdleUnloadSecs) + " idle")
+                } header: {
+                    Text("Models")
+                } footer: {
+                    Button("Change models in Apps → Local AI") {
+                        model.selectedApp = .llm
+                        model.screen = .apps
+                    }
+                    .font(.caption)
                 }
 
                 Section("Grants") {

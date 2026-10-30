@@ -1,0 +1,252 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  :root { --mint:#62d6ad; --amber:#f0b862; --coral:#ff7a6e; --dim:#6b7080; --accent:#9fb4ff; }
+  html,body{margin:0}
+  .stage{width:100%;position:relative}
+  .win{width:1280px;height:800px;transform-origin:0 0;position:absolute;left:0;border-radius:14px;overflow:hidden;
+    font-family:-apple-system,"SF Pro Text",system-ui,sans-serif;color:#e9ebf2;background:#0c0d11;
+    box-shadow:0 0 0 1px rgba(255,255,255,.08),0 30px 80px rgba(0,0,0,.45);display:flex}
+  .r{font-family:ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif}
+  .num{font-variant-numeric:tabular-nums}
+  .side{width:216px;background:rgba(28,30,36,.92);border-right:1px solid rgba(255,255,255,.06);padding:12px 10px;box-sizing:border-box;display:flex;flex-direction:column}
+  .lights{display:flex;gap:8px;padding:4px 6px 22px}.lights i{width:12px;height:12px;border-radius:50%;background:#3a3c44;display:block}
+  .nav a{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:7px;font-size:13px;color:#c9ccd6;text-decoration:none}
+  .nav a.on{background:rgba(255,255,255,.08);color:#fff}
+  .nav svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.6;opacity:.85}
+  .badge{margin-left:auto;font-size:11px;color:#c9ccd6;background:rgba(255,255,255,.08);border-radius:9px;padding:1px 7px}
+  .sec{font-size:11px;color:#7d8190;font-weight:600;padding:18px 10px 6px}
+  .node-row{display:flex;align-items:center;gap:10px;padding:6px 10px;font-size:13px;color:#c9ccd6}
+  .node-row .v{margin-left:auto;font-size:11px;color:#7d8190}
+  .foot{margin-top:auto;font-size:11px;color:#7d8190;padding:8px 10px;display:flex;align-items:center;gap:7px}
+  .dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
+  .main{flex:1;position:relative;overflow:hidden;background:radial-gradient(900px 600px at 42% 40%,#151823 0%,#0e1016 55%,#0b0c10 100%)}
+  .content{position:absolute;left:36px;top:28px;right:420px;bottom:0}
+  .eyebrow{font-size:12px;color:#8a8fa0;letter-spacing:.02em}
+  h1{font-weight:600;font-size:30px;letter-spacing:-.01em;margin:6px 0 8px;line-height:1.15}
+  .lede{font-size:13px;color:#9da2b2;max-width:520px;line-height:1.45}
+  .card{background:rgba(30,32,40,.72);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.07);border-radius:14px}
+  .h{font-size:11px;color:#8a8fa0;font-weight:600;letter-spacing:.04em;text-transform:uppercase;margin:26px 0 10px;display:flex}
+  .h span{margin-left:auto;text-transform:none;letter-spacing:0;font-weight:400}
+  .pill{font-size:12px;padding:5px 11px;border-radius:7px;background:rgba(255,255,255,.08);color:#e9ebf2;white-space:nowrap;display:inline-flex;gap:6px;align-items:center}
+  .pill.p{background:#e9ebf2;color:#111;font-weight:500}
+  .muted{color:#8a8fa0}
+  /* app tiles */
+  .apps{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .tile{padding:16px;display:flex;flex-direction:column;gap:12px;position:relative}
+  .tile.sel{border-color:rgba(159,180,255,.45);box-shadow:0 0 0 3px rgba(159,180,255,.08)}
+  .tile .top{display:flex;gap:12px;align-items:flex-start}
+  .icon{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;flex:none;
+    background:radial-gradient(circle at 35% 28%,#454b60,#22263a 60%,#171a26);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 4px 10px rgba(0,0,0,.35)}
+  .icon svg{width:22px;height:22px;stroke:#dfe4f5;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .tile .n{font-size:15px;font-weight:600}
+  .tile .d{font-size:12px;color:#9da2b2;margin-top:3px;line-height:1.4}
+  .tile .meta{display:flex;gap:14px;font-size:12px;color:#9da2b2;align-items:center}
+  .tile .meta b{color:#e9ebf2;font-weight:500}
+  .tile .acts{display:flex;gap:8px;align-items:center}
+  .state{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#c9ccd6}
+  .found{display:flex;align-items:center;gap:12px;padding:12px 14px;margin-top:12px}
+  .found .t{font-size:13px;font-weight:600}.found .dd{font-size:12px;color:#9da2b2;margin-top:2px}
+  /* inspector */
+  .insp{position:absolute;right:16px;top:16px;bottom:16px;width:372px;padding:20px;box-sizing:border-box;display:flex;flex-direction:column;gap:16px;overflow:hidden}
+  .ih{display:flex;align-items:flex-start;gap:12px}
+  .ih .n{font-size:20px;font-weight:600}
+  .ih .m{font-size:12px;color:#8a8fa0;margin-top:3px}
+  .x{margin-left:auto;width:22px;height:22px;border-radius:50%;background:rgba(255,255,255,.07);display:grid;place-items:center;color:#9da2b2;font-size:12px}
+  .lab{font-size:11px;color:#8a8fa0;font-weight:600;letter-spacing:.04em;text-transform:uppercase;margin-bottom:8px;display:flex}
+  .lab span{margin-left:auto;text-transform:none;letter-spacing:0;font-weight:400}
+  .opt{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.07);margin-bottom:6px}
+  .opt.on{border-color:rgba(159,180,255,.5);background:rgba(159,180,255,.06)}
+  .radio{width:14px;height:14px;border-radius:50%;border:1.5px solid #6b7080;flex:none;margin-top:2px;box-sizing:border-box}
+  .opt.on .radio{border:4px solid var(--accent)}
+  .opt .t{font-size:13px;font-weight:500;display:flex;gap:8px;align-items:center}
+  .opt .dd{font-size:12px;color:#9da2b2;margin-top:2px;line-height:1.4}
+  .tag{font-size:10.5px;padding:1px 6px;border-radius:5px;background:rgba(98,214,173,.14);color:var(--mint);font-weight:500}
+  .tag.g{background:rgba(255,255,255,.08);color:#a6abba}
+  .tier{display:grid;grid-template-columns:56px 1fr;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:13px}
+  .tier:last-of-type{border:0}
+  .tier .k{font-size:12px;color:#9da2b2}
+  .select{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.06);font-size:12.5px}
+  .select .chev{margin-left:auto;color:#8a8fa0;font-size:10px}
+  .bar{height:4px;border-radius:2px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:6px}
+  .bar i{display:block;height:100%;border-radius:2px;background:var(--accent)}
+  .sub{font-size:11.5px;color:#8a8fa0;margin-top:4px;display:flex}
+  .sub span{margin-left:auto}
+  .row{display:flex;font-size:12.5px;padding:5px 0;color:#c9ccd6}.row span{margin-left:auto;color:#9da2b2}
+  /* sheet */
+  .scrim{position:absolute;inset:0;background:rgba(5,6,9,.55)}
+  .sheet{position:absolute;left:50%;top:70px;transform:translateX(-50%);width:560px;padding:26px 28px;box-sizing:border-box;
+    background:rgba(28,30,38,.96);border:1px solid rgba(255,255,255,.09);border-radius:16px;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+  .sheet h2{margin:0;font-size:20px;font-weight:600}
+  .steps{display:flex;gap:6px;margin:16px 0 20px;font-size:12px;color:#7d8190}
+  .steps b{font-weight:500;padding:4px 10px;border-radius:12px;background:rgba(255,255,255,.05)}
+  .steps b.done{color:#c9ccd6}.steps b.cur{background:rgba(159,180,255,.14);color:#dfe6ff}
+  .field{margin-bottom:12px}
+  .field label{display:block;font-size:12px;color:#9da2b2;margin-bottom:5px}
+  .input{padding:8px 11px;border-radius:8px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.09);font-size:13px;display:flex;align-items:center;gap:8px}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .seg{display:flex;background:rgba(255,255,255,.06);border-radius:8px;padding:2px;width:max-content}
+  .seg span{font-size:12px;padding:5px 12px;border-radius:6px;color:#a6abba}
+  .seg span.on{background:rgba(255,255,255,.12);color:#fff}
+  .prog .li{display:flex;align-items:center;gap:10px;font-size:13px;padding:7px 0}
+  .prog .li .s{margin-left:auto;font-size:12px;color:#8a8fa0}
+  .ck{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;flex:none}
+  .spin{width:12px;height:12px;border-radius:50%;border:2px solid rgba(159,180,255,.25);border-top-color:var(--accent);box-sizing:border-box}
+  .note{font-size:12px;color:#9da2b2;line-height:1.45;display:flex;gap:8px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.04)}
+  .foot2{display:flex;gap:8px;justify-content:flex-end;margin-top:20px;align-items:center}
+  .cap{position:absolute;left:0;font:600 13px -apple-system,system-ui;color:#9da2b2}
+</style></head>
+<body>
+<div class="stage" id="stage">
+
+<!-- ============ Frame A: Apps tab ============ -->
+<div class="cap" id="capA">A · Apps tab: installed and available apps, Local AI selected</div>
+<div class="win" id="winA">
+  <aside class="side">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <nav class="nav">
+      <a><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><circle cx="8" cy="8" r="6"/></svg>Mission Control</a>
+      <a class="on"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.3"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.3"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.3"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.3"/></svg>Apps</a>
+      <a><svg viewBox="0 0 16 16"><path d="M8 2l1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4z"/></svg>Assistant</a>
+      <a><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="3"/><path d="M5.5 8l2 2 3-4"/></svg>Tasks</a>
+      <a><svg viewBox="0 0 16 16"><path d="M8 2l5 2v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z"/></svg>Approvals</a>
+      <a><svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h6"/></svg>Audit</a>
+      <a><svg viewBox="0 0 16 16"><path d="M8 3v8M4.5 7.5L8 11l3.5-3.5M3 13h10"/></svg>Capture</a>
+    </nav>
+    <div class="sec">Nodes</div>
+    <div class="node-row"><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2"/><circle cx="7" cy="7" r="5.5" fill="none" stroke="#62d6ad" stroke-width="2" stroke-dasharray="4 40" transform="rotate(-90 7 7)"/></svg>vps<span class="v num">11%</span></div>
+    <div class="node-row"><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2"/><circle cx="7" cy="7" r="5.5" fill="none" stroke="#62d6ad" stroke-width="2" stroke-dasharray="9 40" transform="rotate(-90 7 7)"/></svg>mac<span class="v num">27%</span></div>
+    <div class="sec" style="padding-top:12px"></div>
+    <nav class="nav"><a><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.4"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>Settings</a></nav>
+    <div class="foot"><span class="dot" style="background:var(--mint)"></span>Connected via vps</div>
+  </aside>
+
+  <main class="main">
+    <div class="content">
+      <div class="eyebrow">Apps</div>
+      <h1>1 installed, 1 ready to add</h1>
+      <div class="lede">Apps are Orbit-managed services with an adapter, so the assistant and your tasks can use them. Orbit installs, starts and updates them on the node you choose.</div>
+
+      <div class="h">Installed</div>
+      <div class="apps">
+        <div class="card tile sel">
+          <div class="top">
+            <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/><path d="M18 15l.8 2 2 .8-2 .7-.8 2-.8-2-2-.7 2-.8z"/></svg></div>
+            <div><div class="n">Local AI</div><div class="d">Language models for the assistant and tasks</div></div>
+          </div>
+          <div class="meta"><span class="state"><span class="dot" style="background:var(--mint)"></span>Running</span><span>LM Studio on <b>mac</b></span></div>
+          <div class="meta"><span>Quick <b>qwen3.5-4b</b></span><span>Work <b>gpt-oss-20b</b></span></div>
+        </div>
+      </div>
+
+      <div class="h">Available</div>
+      <div class="apps">
+        <div class="card tile">
+          <div class="top">
+            <div class="icon"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M4 7l8 6 8-6"/></svg></div>
+            <div><div class="n">Mail</div><div class="d">Syncs and archives your mailboxes so you can search them and run tasks on new mail</div></div>
+          </div>
+          <div class="meta"><span>Gmail, any IMAP</span><span>Best on an always-on node</span></div>
+          <div class="acts"><span class="pill p">Install…</span><span class="muted" style="font-size:12px">~12 MB</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- inspector -->
+    <div class="card insp">
+      <div class="ih">
+        <div class="icon" style="width:38px;height:38px;border-radius:10px"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/><path d="M18 15l.8 2 2 .8-2 .7-.8 2-.8-2-2-.7 2-.8z"/></svg></div>
+        <div><div class="n">Local AI</div><div class="m">Running on mac · LM Studio 0.4.26</div></div>
+        <div class="x">✕</div>
+      </div>
+
+      <div>
+        <div class="lab">Runtime</div>
+        <div class="opt on"><div class="radio"></div><div><div class="t">LM Studio <span class="tag">Found on mac</span></div><div class="dd">Uses the LM Studio you already have. MLX and GGUF models; manage models in its app too.</div></div></div>
+        <div class="opt"><div class="radio"></div><div><div class="t">Ollama <span class="tag g">Orbit installs it</span></div><div class="dd">Open source, runs without an app. Good for Linux nodes.</div></div></div>
+      </div>
+
+      <div>
+        <div class="lab">Models <span>48 GB free on mac</span></div>
+        <div class="tier"><div class="k">Quick</div><div><div class="select"><span class="dot" style="background:var(--mint)"></span>qwen3.5-4b · MLX 4-bit<span class="chev">▾</span></div><div class="sub">Stays loaded · 2.6 GB<span class="num">~90 tok/s</span></div></div></div>
+        <div class="tier"><div class="k">Work</div><div><div class="select"><span class="dot" style="background:var(--accent)"></span>gpt-oss-20b · MLX 4-bit<span class="chev">▾</span></div><div class="bar"><i style="width:62%"></i></div><div class="sub num">Downloading 7.4 of 12.0 GB<span>3 min left</span></div></div></div>
+      </div>
+
+      <div>
+        <div class="lab">Service</div>
+        <div class="row">Address<span class="num">127.0.0.1:1234</span></div>
+        <div class="row">Requests today<span class="num">184</span></div>
+        <div class="row">Used by<span>Assistant, 3 tasks</span></div>
+      </div>
+
+      <div style="margin-top:auto;display:flex;gap:8px">
+        <span class="pill">Open LM Studio</span><span class="pill">Logs</span><span class="pill" style="margin-left:auto;color:#ff9a90">Remove…</span>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ============ Frame B: Mail install sheet ============ -->
+<div class="cap" id="capB">B · Installing Mail: pick a node, add an account, watch it set up</div>
+<div class="win" id="winB">
+  <aside class="side">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <nav class="nav">
+      <a><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><circle cx="8" cy="8" r="6"/></svg>Mission Control</a>
+      <a class="on"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.3"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.3"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.3"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.3"/></svg>Apps</a>
+      <a><svg viewBox="0 0 16 16"><path d="M8 2l1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4z"/></svg>Assistant</a>
+      <a><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="3"/><path d="M5.5 8l2 2 3-4"/></svg>Tasks</a>
+    </nav>
+    <div class="foot"><span class="dot" style="background:var(--mint)"></span>Connected via vps</div>
+  </aside>
+  <main class="main">
+    <div class="content" style="opacity:.5">
+      <div class="eyebrow">Apps</div>
+      <h1>1 installed, 1 ready to add</h1>
+    </div>
+    <div class="scrim"></div>
+    <div class="sheet">
+      <div style="display:flex;gap:12px;align-items:center">
+        <div class="icon" style="width:38px;height:38px;border-radius:10px"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M4 7l8 6 8-6"/></svg></div>
+        <div><h2>Install Mail</h2><div class="muted" style="font-size:12px;margin-top:2px">orbit-mail 1.0 · IMAP sync, search and archive</div></div>
+      </div>
+      <div class="steps"><b class="done">✓ Node</b><b class="done">✓ Account</b><b class="cur">Install</b></div>
+
+      <div class="lab">Runs on</div>
+      <div class="two" style="margin-bottom:16px">
+        <div class="opt on" style="margin:0"><div class="radio"></div><div><div class="t">vps <span class="tag">Recommended</span></div><div class="dd">Always on, so mail keeps syncing</div></div></div>
+        <div class="opt" style="margin:0"><div class="radio"></div><div><div class="t">mac</div><div class="dd">Syncs only while awake</div></div></div>
+      </div>
+
+      <div class="lab">Account</div>
+      <div class="seg" style="margin-bottom:10px"><span class="on">Gmail</span><span>Other IMAP</span></div>
+      <div class="two">
+        <div class="field"><label>Address</label><div class="input">you@gmail.com</div></div>
+        <div class="field"><label>App password</label><div class="input">•••• •••• •••• ••••</div></div>
+      </div>
+      <div class="note" style="margin-bottom:16px"><span>🔒</span><span>The password goes straight to vps and is stored only there, outside the shared config. <u>How to create a Gmail app password</u></span></div>
+
+      <div class="lab">Progress</div>
+      <div class="prog">
+        <div class="li"><span class="ck" style="background:rgba(98,214,173,.16);color:var(--mint);font-size:10px">✓</span>Download orbit-mail<span class="s num">11.8 MB</span></div>
+        <div class="li"><span class="ck" style="background:rgba(98,214,173,.16);color:var(--mint);font-size:10px">✓</span>Install as a systemd service<span class="s">orbit-mail.service</span></div>
+        <div class="li"><span class="ck" style="background:rgba(98,214,173,.16);color:var(--mint);font-size:10px">✓</span>Start and check health</div>
+        <div class="li"><span class="ck"><span class="spin"></span></span>First sync<span class="s num">12,400 of 48,210 messages</span></div>
+        <div class="bar" style="margin:0 0 0 26px"><i style="width:26%"></i></div>
+      </div>
+
+      <div class="foot2"><span class="muted" style="font-size:12px;margin-right:auto">You can close this; sync continues in the background.</span><span class="pill p">Done</span></div>
+    </div>
+  </main>
+</div>
+
+</div>
+<script>
+  const stage=document.getElementById('stage');
+  function fit(){const s=Math.min(1,(document.documentElement.clientWidth-0)/1280);let y=0;
+    for(const id of ['A','B']){const c=document.getElementById('cap'+id),w=document.getElementById('win'+id);
+      c.style.top=y+'px';y+=26;w.style.top=y+'px';w.style.transform=`scale(${s})`;y+=800*s+30;}
+    stage.style.height=y+'px';}
+  addEventListener('resize',fit);fit();
+</script>
+</body></html>

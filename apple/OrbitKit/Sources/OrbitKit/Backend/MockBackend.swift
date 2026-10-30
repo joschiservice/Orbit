@@ -75,7 +75,7 @@ public final class MockBackend: OrbitBackend {
     // MARK: plumbing
 
     @discardableResult
-    private func mutate<R: Sendable>(_ body: (inout MockWorld) throws -> R) rethrows -> R {
+    func mutate<R: Sendable>(_ body: (inout MockWorld) throws -> R) rethrows -> R {
         let (result, events) = try world.withLock { w -> (R, [OrbitEvent]) in
             let r = try body(&w)
             let out = w.outbox
@@ -102,7 +102,7 @@ public final class MockBackend: OrbitBackend {
         if s > 0 { try await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
     }
 
-    private func later(_ seconds: Double, _ body: @escaping @Sendable (inout MockWorld) -> Void) {
+    func later(_ seconds: Double, _ body: @escaping @Sendable (inout MockWorld) -> Void) {
         let delay = UInt64(max(0, seconds * speed) * 1_000_000_000)
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: delay)
@@ -298,6 +298,8 @@ public final class MockBackend: OrbitBackend {
             return try mutate { w in try JSONValue(encoding: Array((w.runs[id] ?? []).sorted { $0.tsMs > $1.tsMs }.prefix(limit))) }
 
         // ambient mode (anchor Rpc)
+        case _ where method.hasPrefix("apps."):
+            return try handleApps(method, p)
         case "ambient.feed":
             return try mutate { try JSONValue(encoding: $0.ambientFeed()) }
 
@@ -382,6 +384,8 @@ public final class MockBackend: OrbitBackend {
             return try mutate { try JSONValue(encoding: $0.nodeViews().compactMap(\.metrics)) }
         case "orbit.notify":
             return ["delivered": 2, "failed": 0, "errors": []]
+        case "mail.accounts":
+            return mutate { w in .object(["accounts": .array(w.mailAccounts)]) }
         case "paperless.search":
             let q = input["query"].stringValue ?? "", limit = input["limit"].intValue ?? 10
             return try mutate { w in

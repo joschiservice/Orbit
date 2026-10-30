@@ -186,7 +186,7 @@ impl Core {
             });
         }
         // The quick model is "wrong" only when one is expected: an LLM adapter is configured.
-        let expects_model = cfg.adapters.values().any(|a| a.kind == "lmstudio");
+        let expects_model = cfg.adapters.values().any(|a| a.kind == "lmstudio" || a.kind == "ollama");
         if models.is_some() && expects_model && !quick_available {
             items.push(AmbientItem {
                 id: "status:model:quick".into(),

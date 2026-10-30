@@ -105,6 +105,13 @@ node with `anchor = true` in config.
 | `nasa.set_key` | `{key, secret?}` → `{secret, node}` (stores an api.nasa.gov key, default secret `nasa_api_key`, in this node's `secrets.toml`; sent to the anchor by `orbit nasa key`, which also sets the adapter's `api_key_secret`) |
 | `mail.setup` | `{bin?, listen?, print?}` → `{runtime, bin, unit_path, unit, token_secret, token_created, logs, node}`: installs and starts orbit-mail on the serving node (launchd `dev.orbit.mail` / systemd `orbit-mail.service`) and generates `mail_api_token` in its `secrets.toml`; `print` only renders the unit. Sent by `orbit mail setup`, which then registers service and adapter `mail` |
 | `mail.set_secrets` | `{secrets?: {name: value}, remove?: [name]}` → `{node, secrets, removed}`: writes/removes `mail_*` secrets (never `mail_api_token`) in the serving node's `secrets.toml`. Sent by `orbit mail account add/rm` to the mail node |
+| `apps.probe` | `{}` → `NodeApps` (this node: LLM runtimes found, orbit-mail binary, jobs; see "Apps") |
+| `apps.install` | `{app: "mail"\|"llm", runtime?, account?, models?, bin?}` → `Job` (starts a background install on this node) |
+| `apps.add_account` | `{account}` → `Job` (connect another mailbox; Mail must run on this node) |
+| `apps.models` | `{runtime?}` → `{runtime, reachable, error?, downloaded: [{id, title, size_bytes, loaded, format}], suggested: [{id, title, note}]}` |
+| `apps.set_models` | `{quick?, work?}` → `Job` (download missing models, then switch the tiers) |
+| `apps.remove` | `{app}` → `{removed, node}` (stops a launchd/systemd unit Orbit installed, deletes service + adapter; data stays) |
+| `apps.jobs` / `apps.cancel` | `{}` → `[Job]` / `{job}` → `Job` |
 | `notifications.list` *(anchor)* | `{limit, since_ms?}` → `[{id, ts_ms, title, body, url, task_id}]` newest first (see "Ambient mode") |
 | `ambient.feed` *(anchor)* | `{}` → `AmbientFeed` (see "Ambient mode") |
 
@@ -235,6 +242,8 @@ error OrbitFfiError { code: string, message: string }               // code = Er
 | `capture {filename, content_base64, title?, tags?}` | `{task_id}` (→ `paperless.upload`) |
 | `config.get` / `config.edit` / `config.conflicts` / `config.resolve` / `config.history` | as the Rpc methods, but on the local replica (works offline; synced in background) |
 | `config.sync` | `{pulled, pushed}` |
+| `apps.list` | `[NodeApps]` (`apps.probe` of every online node, anchor first) |
+| `apps.* {node?, …}` | the Rpc on `node`, else on the node running the app (`app`, default `llm`) |
 | everything else (`assistant.*`, `approvals.*`, `tasks.*`, `audit.list`, `models.status`, `push.register`, `enroll.*`) | forwarded as `Rpc` (anchor methods to the anchor) |
 
 ```text
@@ -346,6 +355,44 @@ Implementation notes (`orbit-agent/src/ambient.rs`):
 * Each source runs concurrently with a 250 ms budget and degrades to empty.
 * Notification history: the anchor's notifier is wrapped so every notification it sends
   is stored in SQLite (namespace `notifications`) for 30 days.
+
+## Apps
+
+Apps are Orbit-managed services with an adapter that the app can browse, install and
+remove (the Apps tab; `crates/orbit-agent/src/apps.rs`). Every node serves `apps.*` about
+itself; the client routes by `node`. Two apps so far:
+
+* `mail`: installs orbit-mail as a launchd job / systemd unit (`mail.setup`), waits for
+  `/v1/health`, registers service + adapter `mail`, and optionally connects a first
+  account: the password goes into that node's `secrets.toml` (`mail_<id>_password`), the
+  account definition into `adapters.mail.settings.accounts`; the job waits until
+  orbit-mail reports the account syncing (or its login error). orbit-mail has no
+  published release yet, so the binary must already be next to orbit-agent.
+* `llm` ("Local AI"): service `llm` + adapter `llm` of kind `lmstudio` or `ollama`, and
+  the model tiers. One per Orbit: installing removes other `lmstudio`/`ollama` adapters.
+  * `lmstudio` adopts an installed LM Studio (`~/.lmstudio/bin/lms`): opens the app on
+    macOS if its server is down, runs `lms server start`, registers a `command` service
+    (status = `curl` on `/v1/models`). Models download via `POST /api/v1/models/download`
+    + `GET /api/v1/models/download/status/{job}`.
+  * `ollama` downloads the latest release (`ollama-darwin.tgz`, `ollama-linux-{amd64,arm64}.tar.zst`)
+    into `ORBIT_HOME/runtimes/ollama` and runs `ollama serve` as launchd `dev.orbit.ollama`
+    / systemd `orbit-ollama.service` on `127.0.0.1:11434`; an Ollama that is already
+    running is adopted instead. Models download via `POST /api/pull` (NDJSON progress).
+  * Tier models are downloaded first and only then written to `models.{quick,work}.model`,
+    so the assistant keeps working during a download.
+
+Installs run as background jobs (in memory; one running job per app and node):
+
+```text
+Job  { id, app, node, title, state, steps: [Step], progress (0…1), message, started_ms, updated_ms, finished_ms? }
+Step { id, title, state: pending|running|done|failed|skipped|cancelled, detail, progress? }
+```
+
+Every change is emitted as the event `apps.job` (payload `Job`; progress-only updates at
+most every 0.8 s). When a job finishes, the node also sends a notification (push) with
+`thread` = `apps-<job id>`, which is the APNs collapse id. The app shows progress as a
+local notification with the same identifier, updated in place (start and result alert,
+updates are passive), so the final push replaces it instead of adding a second one.
 
 ## Mail
 

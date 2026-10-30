@@ -295,6 +295,8 @@ impl Core {
                 secrets.save(&path)?;
                 Ok(json!({ "secret": name, "node": self.node_name }))
             }
+            // Browse, install and remove apps on this node (see apps.rs).
+            m if m.starts_with("apps.") => self.apps_rpc(m, params_v).await,
             _ => self.rpc_registry(peer, from_node, method, params_v).await,
         }
     }

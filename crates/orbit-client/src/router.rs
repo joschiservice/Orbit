@@ -7,6 +7,8 @@
 //! | `service.action`, `logs.tail` | the service's node |
 //! | `intent.invoke` | a node listing the intent (caller `User`) |
 //! | `capture` | `paperless.upload` |
+//! | `apps.list` | `apps.probe` fan-out to online nodes |
+//! | `apps.*` | the node in `node`, else the node running the app (`llm`/`mail`) |
 //! | `config.*` | local replica (offline-capable); `config.sync` pulls/pushes now |
 //! | anything else | forwarded `Rpc`: anchor methods to the anchor, others to the anchor then any node |
 
@@ -100,6 +102,9 @@ pub async fn call(c: &Client, method: &str, p: Value) -> Result<Value> {
             }
             invoke(c, "paperless.upload", input).await
         }
+
+        "apps.list" => apps_list(c).await,
+        m if m.starts_with("apps.") => apps_on_node(c, m, p).await,
 
         // Config: local replica, synced in the background.
         "config.get" => Ok(serde_json::to_value(&*replica.snapshot())?),
@@ -310,6 +315,40 @@ async fn invoke(c: &Client, name: &str, input: Value) -> Result<Value> {
         }
     }
     Err(last)
+}
+
+/// `apps.probe` of every online node.
+async fn apps_list(c: &Client) -> Result<Value> {
+    let results = fanout(c, |conn| async move { conn.rpc("apps.probe", json!({})).await }).await;
+    let mut out: Vec<Value> = results.into_iter().map(|(_, v)| v).collect();
+    out.sort_by(|a, b| {
+        let key = |v: &Value| (!v["anchor"].as_bool().unwrap_or(false), v["node"].as_str().unwrap_or("").to_string());
+        key(a).cmp(&key(b))
+    });
+    Ok(Value::Array(out))
+}
+
+/// `apps.*` on `node` (default: the node running the app named by `app`, else `llm`).
+async fn apps_on_node(c: &Client, method: &str, p: Value) -> Result<Value> {
+    let replica = c.replica().ok_or_else(not_enrolled)?;
+    let node = match p.get("node").and_then(Value::as_str).filter(|n| !n.is_empty()) {
+        Some(n) => n.to_string(),
+        None => {
+            let app = p.get("app").and_then(Value::as_str).unwrap_or("llm");
+            replica
+                .snapshot()
+                .services
+                .get(app)
+                .map(|s| s.node.clone())
+                .ok_or_else(|| OrbitError::invalid(format!("{method} needs a node ({app} is not installed)")))?
+        }
+    };
+    let peer = c.inner.peers.by_name(&node).ok_or_else(|| OrbitError::not_found(format!("unknown node {node}")))?;
+    let r = peer.conn().await?.rpc(method, p).await?;
+    if method == "apps.install" || method == "apps.remove" {
+        c.inner.sync_now.notify_one(); // the node edited the config
+    }
+    Ok(r)
 }
 
 /// Rpc on the anchor, else the first node that answers.

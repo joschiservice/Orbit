@@ -25,9 +25,23 @@ enum DebugSnapshotHook {
             if let s = env["ORBIT_SNAPSHOT_SCREEN"], let screen = Screen(rawValue: s) { model.screen = screen }
             if let n = env["ORBIT_SNAPSHOT_SELECT"] { model.selection = model.node(n) != nil ? .node(n) : .service(n) }
             if let q = env["ORBIT_SNAPSHOT_ASK"] { model.ask(q) }
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            // Apps: ORBIT_SNAPSHOT_APP=llm selects an app, ORBIT_SNAPSHOT_RUN=mail starts a (mock)
+            // install on the anchor, ORBIT_SNAPSHOT_INSTALL=mail opens the install sheet
+            // (captured as `<path>-sheet.png`).
+            if let a = env["ORBIT_SNAPSHOT_APP"].flatMap(AppID.init(rawValue:)) { model.selectedApp = a }
+            if env["ORBIT_SNAPSHOT_RUN"] == "mail" {
+                await model.installMail(node: model.anchorName ?? "vps", account: MailAccountInput(email: "you@gmail.com", password: "x"))
+            } else if env["ORBIT_SNAPSHOT_RUN"] == "llm" {
+                await model.setModels(quick: "google/gemma-4-26b-a4b", work: "ibm/granite-4-micro")
+            }
+            if let a = env["ORBIT_SNAPSHOT_INSTALL"].flatMap(AppID.init(rawValue:)) { model.installSheet = a }
+            try? await Task.sleep(nanoseconds: UInt64(Double(env["ORBIT_SNAPSHOT_WAIT"] ?? "6") ?? 6) * 1_000_000_000)
             if let w = NSApplication.shared.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 400 }) {
                 _ = DebugSnapshot.capture(w, to: URL(fileURLWithPath: path))
+                if let sheet = w.attachedSheet {
+                    let url = URL(fileURLWithPath: path).deletingPathExtension()
+                    _ = DebugSnapshot.capture(sheet, to: url.appendingPathExtension("sheet").appendingPathExtension("png"))
+                }
             }
             if env["ORBIT_SNAPSHOT_QUIT"] == "1" { NSApp.terminate(nil) }
         }

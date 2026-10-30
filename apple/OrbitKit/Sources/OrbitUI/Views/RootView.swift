@@ -55,7 +55,7 @@ public struct RootView: View {
         return NavigationSplitView {
             List(selection: Binding<Screen?>(get: { model.screen }, set: { if let s = $0 { model.screen = s } })) {
                 Section {
-                    ForEach([Screen.mission, .assistant, .tasks, .approvals, .audit, .capture]) { s in
+                    ForEach([Screen.mission, .apps, .assistant, .tasks, .approvals, .audit, .capture]) { s in
                         Label(s.title, systemImage: s.symbol)
                             .badge(s == .approvals ? model.pendingApprovals.count : (s == .tasks ? model.tasks.filter { $0.state == .draft }.count : 0))
                             .tag(s)
@@ -115,6 +115,7 @@ public struct RootView: View {
     func detail(_ screen: Screen) -> some View {
         switch screen {
         case .mission: MissionControlView()
+        case .apps: AppsView()
         case .assistant: AssistantView()
         case .tasks: TasksView()
         case .approvals: ApprovalsView()
@@ -128,12 +129,18 @@ public struct RootView: View {
 #if os(iOS)
 struct TabLayout: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         @Bindable var model = model
         TabView(selection: Binding(get: { tabFor(model.screen) }, set: { model.screen = $0 })) {
             Tab("Mission", systemImage: Screen.mission.symbol, value: Screen.mission) {
                 MissionControlView().paletteButton()
+            }
+            if sizeClass != .compact {
+                Tab("Apps", systemImage: Screen.apps.symbol, value: Screen.apps) {
+                    NavigationStack { AppsView() }
+                }
             }
             Tab("Assistant", systemImage: Screen.assistant.symbol, value: Screen.assistant) {
                 AssistantView()
@@ -157,6 +164,7 @@ struct TabLayout: View {
         switch s {
         case .audit: .approvals
         case .capture: .mission
+        case .apps: sizeClass == .compact ? .settings : .apps   // iPhone: Settings → Apps
         default: s
         }
     }

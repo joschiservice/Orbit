@@ -62,6 +62,9 @@ struct MockWorld: Sendable {
     var pushRegistered = false
     var tick = 0
     var outbox: [OrbitEvent] = []
+    /// `apps.*` simulation (MockBackend+Apps.swift).
+    var appJobs: [String: AppJob] = [:]
+    var mailAccounts: [JSONValue] = []
 
     static let lumaID = "lUmA7cQ2v9X0b3kN8pRfT1sWyZ4eHjM6oAiDgVqLxEu"
     static let vpsID = "vPs3Hk9QmA2tZx7LcR5nW0yE8fJbU4oGdIiSaK1pVeM"
