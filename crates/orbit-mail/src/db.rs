@@ -435,6 +435,18 @@ impl Db {
             as u64)
     }
 
+    /// Messages whose subject, sender, recipients or snippet still hold undecoded text:
+    /// raw ISO-2022-JP escapes or U+FFFD from a charset the parser couldn't decode.
+    pub fn undecoded_ids(&self) -> Result<Vec<String>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT id FROM messages WHERE instr(subject || from_name || to_json || cc_json || snippet, char(27)) > 0
+                OR instr(subject || from_name || to_json || cc_json || snippet, char(65533)) > 0",
+        )?;
+        let ids = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(ids)
+    }
+
     /// All message rows, in pages (for reindexing).
     pub fn messages_page(&self, after_rowid: i64, limit: usize) -> Result<Vec<(i64, MessageRow)>> {
         let c = self.c();

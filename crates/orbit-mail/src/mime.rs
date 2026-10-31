@@ -83,7 +83,7 @@ fn addrs(list: Option<&mail_parser::Address<'_>>) -> Vec<Addr> {
 
 /// A decoded header value, trimmed. Some (mostly Japanese) senders put raw 7-bit
 /// ISO-2022-JP in headers instead of encoded words; those escape sequences are decoded here.
-fn header_text(s: &str) -> String {
+pub fn header_text(s: &str) -> String {
     let s = s.trim();
     if s.contains("\x1b$B") || s.contains("\x1b$@") || s.contains("\x1b(J") {
         let (text, _, had_errors) = encoding_rs::ISO_2022_JP.decode(s.as_bytes());
@@ -200,7 +200,12 @@ pub fn parse(raw: &[u8]) -> ParsedMail {
     let Some(m) = MessageParser::default().parse(raw) else { return ParsedMail::default() };
     let mut text = String::new();
     for i in 0..m.text_body_count() {
-        let Some(t) = m.body_text(i) else { continue };
+        let t = match m.text_part(i as u32).map(|p| &p.body) {
+            Some(PartType::Text(t)) => t.to_string(),
+            // mail-parser drops <head> but not a <style> or <script> inside <body>.
+            Some(PartType::Html(h)) => mail_parser::decoders::html::html_to_text(&strip_blocks(h)),
+            _ => continue,
+        };
         if !text.is_empty() {
             text.push('\n');
         }
@@ -305,6 +310,24 @@ pub fn attachment_text(raw: &[u8]) -> String {
     truncate_chars(&out, MAX_ATTACHMENT_TEXT_CHARS).to_string()
 }
 
+/// HTML without its `<style>` and `<script>` blocks (an unclosed one drops the rest).
+fn strip_blocks(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0;
+    while let Some(j) = ["<style", "<script"].iter().filter_map(|t| lower[i..].find(t).map(|j| (j, *t))).min() {
+        let (j, tag) = j;
+        out.push_str(&html[i..i + j]);
+        let close = if tag == "<style" { "</style>" } else { "</script>" };
+        match lower[i + j..].find(close) {
+            Some(k) => i += j + k + close.len(),
+            None => return out,
+        }
+    }
+    out.push_str(&html[i..]);
+    out
+}
+
 /// Crude HTML → text for HTML attachments (bodies use mail-parser's conversion).
 pub fn html_to_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len() / 2);
@@ -384,6 +407,10 @@ Content-Type: text/plain; charset=ISO-2022-JP\r\n\
         assert_eq!(m.from.name, "\u{6771}\u{4EAC}");
         assert_eq!(m.text, "\u{304A}\u{77E5}\u{3089}\u{305B}");
         assert_eq!(header_text("  plain  "), "plain");
+        // A <style> inside <body> is not text.
+        let html = b"Content-Type: text/html\r\n\r\n<html><body><STYLE>@media screen { .c { x: 1 } }</style><p>Hello</p><script>a()</script> there</body></html>";
+        let text = parse(html).text;
+        assert!(text.contains("Hello") && text.contains("there") && !text.contains("@media") && !text.contains("a()"), "{text}");
     }
 
     #[test]

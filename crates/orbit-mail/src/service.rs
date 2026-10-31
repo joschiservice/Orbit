@@ -222,14 +222,19 @@ impl Service {
             started_ms: orbit_core::now_ms(),
             commit_lock: tokio::sync::Mutex::new(()),
         });
-        if svc.index.recreated {
-            let s = svc.clone();
-            tokio::task::spawn_blocking(move || {
+        let s = svc.clone();
+        tokio::task::spawn_blocking(move || {
+            if s.index.recreated {
                 if let Err(e) = s.reindex() {
                     tracing::error!("reindex after index recreation failed: {e:#}");
                 }
-            });
-        }
+            }
+            match s.repair_charsets() {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(n, "re-decoded messages stored with undecoded charsets"),
+                Err(e) => tracing::warn!("charset repair failed: {e:#}"),
+            }
+        });
         Ok(svc)
     }
 
@@ -395,6 +400,48 @@ impl Service {
             deleted: m.deleted_on_server,
             lang: m.lang.clone(),
         }
+    }
+
+    /// Re-decode messages stored before their charset was supported (ISO-2022-JP,
+    /// Shift_JIS, EUC-KR, …): headers and snippet from the archived blob, or the raw
+    /// ISO-2022-JP headers in place for light mode. Returns how many rows changed.
+    pub fn repair_charsets(&self) -> Result<u64> {
+        let mut n = 0;
+        for id in self.db.undecoded_ids()? {
+            let Some(old) = self.db.message(&id)? else { continue };
+            let mut m = old.clone();
+            let raw = m.blob.as_ref().and_then(|sha| self.blobs.get(sha).ok());
+            match &raw {
+                Some(raw) => {
+                    let p = mime::parse(raw);
+                    m.subject = p.subject;
+                    m.from = p.from;
+                    m.to = p.to;
+                    m.cc = p.cc;
+                    m.snippet = mime::preview(&p.text, FULL_SNIPPET_CHARS);
+                    m.lang = crate::index::detect_lang(&format!("{}\n{}", m.subject, mime::truncate_chars(&p.text, 3000))).map(String::from);
+                }
+                None => {
+                    m.subject = mime::header_text(&m.subject);
+                    m.from.name = mime::header_text(&m.from.name);
+                    for a in m.to.iter_mut().chain(m.cc.iter_mut()) {
+                        a.name = mime::header_text(&a.name);
+                    }
+                }
+            }
+            if m == old {
+                continue;
+            }
+            self.db.put_message(&m)?;
+            if let Err(e) = self.reindex_message(&m) {
+                tracing::warn!(id = %m.id, "charset repair: reindex: {e:#}");
+            }
+            n += 1;
+        }
+        if n > 0 {
+            self.index.commit()?;
+        }
+        Ok(n)
     }
 
     /// Re-derive the index document of a message from its blob (full) or snippet (light).
