@@ -691,6 +691,7 @@ struct Tag: View {
 struct MailDetails: View {
     @Environment(AppModel.self) private var model
     @State private var accounts: [JSONValue] = []
+    @State private var semantic: JSONValue = .null
     @State private var adding = false
 
     var body: some View {
@@ -704,6 +705,7 @@ struct MailDetails: View {
                 ForEach(accounts.indices, id: \.self) { i in accountRow(accounts[i]) }
                 Button("Add Account…") { adding = true }.buttonStyle(PillButtonStyle()).padding(.top, 4)
             }
+            if semantic != .null { semanticIndex }
             if let svc = model.appService(.mail) {
                 VStack(alignment: .leading, spacing: 4) {
                     SectionLabel(title: "Service")
@@ -714,11 +716,46 @@ struct MailDetails: View {
         }
         .task(id: mailAccountCount(model)) {
             while !Task.isCancelled {
-                if let v = try? await model.api.invoke("mail.accounts"), let list = v["accounts"].arrayValue { accounts = list }
+                if let v = try? await model.api.invoke("mail.accounts"), let list = v["accounts"].arrayValue {
+                    accounts = list
+                    semantic = v["semantic"]
+                }
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
             }
         }
         .sheet(isPresented: $adding) { AddMailAccountSheet() }
+    }
+
+    /// Embedding progress of semantic search (orbit-mail's `semantic` status).
+    private var semanticIndex: some View {
+        let state = semantic["state"].stringValue ?? ""
+        let done = semantic["done"].doubleValue ?? 0, total = semantic["total"].doubleValue ?? 0
+        let model = semantic["model"].stringValue ?? ""
+        let (label, color): (String, Color) = switch state {
+        case "ready": ("Ready", OrbitTheme.running)
+        case "indexing": ("Indexing", OrbitTheme.cpu)
+        case "error": ("Paused", OrbitTheme.failed)
+        default: ("Waiting for Local AI", OrbitTheme.starting)
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(title: "Search by meaning")
+            HStack {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(label).font(.system(size: 13))
+                Spacer()
+                if total > 0 {
+                    Text("\(Int(done).formatted()) of \(Int(total).formatted()) messages")
+                        .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            if state == "indexing", total > 0 {
+                ProgressView(value: done, total: total).tint(OrbitTheme.cpu)
+            }
+            Text(state == "waiting" || state == "error"
+                 ? (semantic["error"].stringValue ?? "")
+                 : "Finds mail by what it's about, in any language, alongside exact words\(model.isEmpty ? "" : " · \(shortModelName(model))").")
+                .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func accountRow(_ a: JSONValue) -> some View {

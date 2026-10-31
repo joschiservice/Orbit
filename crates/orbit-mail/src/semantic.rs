@@ -17,8 +17,9 @@ use std::time::Duration;
 
 /// Stored dimensions (Qwen3-Embedding is trained so a prefix of its vector still works).
 pub const DIMS: usize = 512;
-/// Chunks per message (long newsletters don't need more).
-pub const MAX_CHUNKS: usize = 4;
+/// Chunks per message: the start of a mail carries what it is about, and embedding cost
+/// grows with every chunk (LM Studio embeds ~15 chunks/s on an M-series Mac).
+pub const MAX_CHUNKS: usize = 2;
 const CHUNK_CHARS: usize = 1200;
 const OVERLAP_CHARS: usize = 150;
 /// Messages per indexing batch.

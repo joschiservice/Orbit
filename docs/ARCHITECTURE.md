@@ -426,8 +426,11 @@ Every agent serves an OpenAI-compatible endpoint for apps in containers on its n
 configured model names; `POST /v1/chat/completions` (text + `image_url` parts,
 `response_format` json_schema/json_object, `stream` answered as one SSE chunk) becomes an
 `llm.chat` call routed across the mesh, so the model can run on another node. Requests
-need `Authorization: Bearer <llm_gateway_token>` (node secret, created when an app that
-uses it is installed). `ORBIT_NO_LLM_GATEWAY=1` disables it.
+need `Authorization: Bearer <llm_gateway_token>` (node secret, created when the gateway
+starts). `POST /v1/embeddings` (`{input: string | [string], input_type?: document|query}`,
+OpenAI response shape) becomes `llm.embed` with the configured embedding model
+(`models.embed`, default `qwen3-embedding-0.6b`; Qwen3's query instruction is added for
+queries); orbit-mail uses it for semantic search. `ORBIT_NO_LLM_GATEWAY=1` disables it.
 
 Installs run as background jobs (in memory; one running job per app and node):
 
@@ -547,8 +550,8 @@ Syntax (Gmail-like): words (ANDed), `"phrase"`, `-term`, `a OR b`, `( … )`, `f
 |---|---|
 | `GET /v1/health` | `{ok, version, accounts_rev, accounts, uptime_secs}` |
 | `PUT /v1/accounts` | `{accounts: [AccountSpec]}` → `{accounts_rev, accounts}` (the full desired list, secrets included) |
-| `GET /v1/accounts` | `{accounts: [{id, email, provider, mode, state: connecting\|backfilling\|idle\|error, progress: {done, total}, counts: {messages, deleted_on_server}, last_sync_ms, last_error, folders, realtime: idle\|poll, paused_until_ms}], accounts_rev}` |
-| `POST /v1/search` | `{q, account?, limit?, offset?}` → `{total, hits: [Hit], fuzzy, server_errors?}` |
+| `GET /v1/accounts` | `{accounts: [{id, email, provider, mode, state: connecting\|backfilling\|idle\|error, progress: {done, total}, counts: {messages, deleted_on_server}, last_sync_ms, last_error, folders, realtime: idle\|poll, paused_until_ms}], accounts_rev, semantic: {state: waiting\|indexing\|ready\|error, model, done, total, error?} \| null}` |
+| `POST /v1/search` | `{q, account?, limit?, offset?}` → `{total, hits: [Hit], fuzzy, semantic, server_errors?}` |
 | `GET /v1/messages/{id}?max_chars=` | `{id, account, thread_id, date_ms, from, from_name, to, cc, subject, message_id, text, text_truncated, text_source: archive\|server\|snippet, attachments: [{index, filename, mime, size}], labels, has_attachments, web_url, source, deleted_on_server, size}` |
 | `GET /v1/messages/{id}/attachments/{index}` | bytes (`Content-Type`, `Content-Disposition`) |
 | `GET /v1/messages/{id}/raw` | `message/rfc822` |
@@ -563,6 +566,25 @@ AccountSpec { id, email, provider: gmail|imap, host?, port?, tls?: tls|starttls|
 Hit { id, account, date_ms, from, from_name, to: [str], subject, snippet, labels, has_attachments, thread_id,
       source: "local"|"server", score }
 ```
+
+### Semantic search (`semantic.rs`)
+
+orbit-mail embeds every message through the local agent's `/v1/embeddings` (token
+`llm_gateway_token` from `secrets.toml`; `ORBIT_LLM_GATEWAY` overrides the URL,
+`ORBIT_MAIL_SEMANTIC=0` turns it off). A message becomes at most 2 chunks: a header
+(subject, sender, date) plus ~1,200 chars of body without quoted replies, forwarded
+history and signature. Vectors keep the first 512 dimensions, L2-normalised, as int8 with a
+scale (`embeddings`, `embedded` tables in `state.db`), and all of them sit in memory; a
+query scans them (a few ms for ~50k chunks) and takes each message's best chunk. The
+background task embeds the newest mail first, then wakes on new mail; while Local AI or the
+model is unavailable it backs off (state `waiting`). When the embedding model changes,
+stored vectors of the old model are dropped and rebuilt.
+
+Searches with free text on the first page fuse two ranked lists with reciprocal rank
+fusion (k = 60): the keyword hits and up to 50 messages by meaning (cosine ≥ 0.3 and
+within 0.15 of the best), restricted to messages that pass the query's other terms
+(`from:`, dates, labels, accounts, exclusions) via the keyword index. Without Local AI,
+search is keyword-only (`semantic: false`).
 
 ### `mail` adapter (kind `mail`)
 
