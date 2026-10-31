@@ -757,7 +757,7 @@ struct InstallSheet: View {
     @State private var work = ""
     @State private var models: LocalModels?
     @State private var account = MailAccountInput()
-    @State private var paperless = PaperlessInput(ocrLanguage: InstallSheet.defaultOCR)
+    @State private var paperless = PaperlessInput(ocrLanguage: PaperlessOptions.defaultOCR)
     @State private var jobID: String?
     @State private var busy = false
 
@@ -916,13 +916,6 @@ struct InstallSheet: View {
         }
     }
 
-    /// Tesseract code for the device language plus English.
-    static var defaultOCR: String {
-        let map = ["de": "deu", "fr": "fra", "es": "spa", "it": "ita", "nl": "nld", "pt": "por", "pl": "pol", "sv": "swe", "da": "dan"]
-        let lang = Locale.current.language.languageCode?.identifier ?? "en"
-        return map[lang].map { "\($0)+eng" } ?? "eng"
-    }
-
     private var paperlessForm: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionLabel(title: "Admin account")
@@ -934,16 +927,50 @@ struct InstallSheet: View {
                     SecureField("", text: $paperless.password, prompt: Text("at least 8 characters").foregroundStyle(.tertiary))
                 }
             }
-            HStack(spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 SheetField(label: "OCR languages") {
-                    TextField("", text: $paperless.ocrLanguage, prompt: Text("deu+eng").foregroundStyle(.tertiary)).autocorrectionDisabled()
+                    SearchableSelect(
+                        summary: PaperlessOptions.languageNames(paperless.ocrLanguage),
+                        placeholder: "English",
+                        items: PaperlessOptions.languages,
+                        selection: PaperlessOptions.codes(paperless.ocrLanguage),
+                        multiple: true,
+                        title: \.name,
+                        detail: { $0.builtIn ? "" : "downloads on the first start" },
+                        trailing: \.code,
+                        keywords: { [$0.name, $0.code] },
+                        onPick: toggleLanguage
+                    )
                 }
                 SheetField(label: "Time zone") {
-                    TextField("", text: $paperless.timeZone).autocorrectionDisabled()
+                    SearchableSelect(
+                        summary: paperless.timeZone.isEmpty ? "" : {
+                            let z = PaperlessOptions.Zone(id: paperless.timeZone)
+                            return "\(z.city) · \(z.offset)"
+                        }(),
+                        placeholder: "Node's time zone",
+                        items: PaperlessOptions.zones,
+                        selection: [paperless.timeZone],
+                        title: \.city,
+                        detail: \.id,
+                        trailing: \.offset,
+                        keywords: { [$0.id, $0.offset] },
+                        onPick: { paperless.timeZone = $0.id }
+                    )
                 }
+            }
+            if PaperlessOptions.codes(paperless.ocrLanguage).contains(where: { !PaperlessOptions.builtInOCR.contains($0) }) {
+                Note(text: "Languages other than English, German, French, Italian and Spanish are downloaded when Paperless-ngx starts for the first time, which makes that start take a bit longer.")
             }
             Note(text: "You sign in to Paperless-ngx with this account. The password stays on \(node.isEmpty ? "the node" : node); Orbit keeps only an API token there for the assistant.")
         }
+    }
+
+    /// Add or remove an OCR language; the first chosen one stays first (it's Paperless's main language).
+    private func toggleLanguage(_ lang: PaperlessOptions.Language) {
+        var codes = PaperlessOptions.codes(paperless.ocrLanguage)
+        if let i = codes.firstIndex(of: lang.code) { codes.remove(at: i) } else { codes.append(lang.code) }
+        paperless.ocrLanguage = codes.joined(separator: "+")
     }
 
     private var zettelrobbeSummary: some View {

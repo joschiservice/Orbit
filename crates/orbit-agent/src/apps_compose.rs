@@ -234,6 +234,26 @@ fn compose_spec(core: &Core, app: &str, file: &Path, main: &str, port: u16, adap
     }
 }
 
+/// Tesseract languages in the Paperless-ngx image; others go to `PAPERLESS_OCR_LANGUAGES`.
+const PAPERLESS_BUILTIN_OCR: &[&str] = &["eng", "deu", "fra", "ita", "spa"];
+
+/// `deu+eng` (also `deu, eng` or `deu eng`) → `["deu", "eng"]`; empty → `["eng"]`.
+fn ocr_languages(s: &str) -> Result<Vec<String>> {
+    let mut out: Vec<String> = vec![];
+    for code in s.split(['+', ',', ' ']).map(str::trim).filter(|c| !c.is_empty()) {
+        if !code.chars().all(|c| c.is_ascii_lowercase() || c == '_') || code.len() > 12 {
+            return Err(OrbitError::invalid(format!("{code:?} is not a Tesseract language code (like deu or chi_sim)")));
+        }
+        if !out.iter().any(|c| c == code) {
+            out.push(code.to_string());
+        }
+    }
+    if out.is_empty() {
+        out.push("eng".into());
+    }
+    Ok(out)
+}
+
 fn host_time_zone() -> String {
     if let Ok(tz) = std::env::var("TZ") {
         if !tz.is_empty() {
@@ -267,15 +287,20 @@ pub(crate) fn install_paperless(core: &Arc<Core>, p: PaperlessInput) -> Result<J
         return Err(OrbitError::invalid("choose a password with at least 8 characters"));
     }
     let tz = if p.time_zone.trim().is_empty() { host_time_zone() } else { p.time_zone.trim().to_string() };
-    let ocr = if p.ocr_language.trim().is_empty() { "eng".to_string() } else { p.ocr_language.trim().to_string() };
+    let ocr = ocr_languages(&p.ocr_language)?;
     let host = core.host();
     let mut vars = vec![
         ("PAPERLESS_SECRET_KEY", random_hex(32)),
         ("PAPERLESS_ADMIN_USER", username.clone()),
         ("PAPERLESS_ADMIN_PASSWORD", p.password.clone()),
         ("PAPERLESS_TIME_ZONE", tz),
-        ("PAPERLESS_OCR_LANGUAGE", ocr),
+        ("PAPERLESS_OCR_LANGUAGE", ocr.join("+")),
     ];
+    // The image ships only a few languages; the rest are installed when the container starts.
+    let extra: Vec<String> = ocr.iter().filter(|l| !PAPERLESS_BUILTIN_OCR.contains(&l.as_str())).map(|l| l.replace('_', "-")).collect();
+    if !extra.is_empty() {
+        vars.push(("PAPERLESS_OCR_LANGUAGES", extra.join(" ")));
+    }
     if !host.is_empty() {
         vars.push(("PAPERLESS_URL", format!("http://{host}:{PAPERLESS_PORT}")));
         vars.push(("PAPERLESS_CSRF_TRUSTED_ORIGINS", format!("http://{host}:{PAPERLESS_PORT},http://127.0.0.1:{PAPERLESS_PORT},http://localhost:{PAPERLESS_PORT}")));
@@ -456,6 +481,15 @@ pub(crate) async fn down(runtime: &Runtime) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ocr_language_lists() {
+        assert_eq!(ocr_languages("deu+eng").unwrap(), ["deu", "eng"]);
+        assert_eq!(ocr_languages(" chi_sim, deu eng+deu").unwrap(), ["chi_sim", "deu", "eng"]);
+        assert_eq!(ocr_languages("").unwrap(), ["eng"]);
+        assert!(ocr_languages("deu;rm -rf").is_err());
+        assert!(ocr_languages("DEU").is_err());
+    }
 
     #[test]
     fn compose_files() {
