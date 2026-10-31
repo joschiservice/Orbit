@@ -587,6 +587,11 @@ impl Service {
 
     /// `POST /v1/search`.
     pub async fn search(self: &Arc<Self>, q: &str, account: Option<&str>, limit: usize, offset: usize) -> Result<SearchResponse> {
+        self.search_with(q, account, limit, offset, true).await
+    }
+
+    /// [`Service::search`]; `semantic: false` uses keywords only.
+    pub async fn search_with(self: &Arc<Self>, q: &str, account: Option<&str>, limit: usize, offset: usize, semantic: bool) -> Result<SearchResponse> {
         let node = query::parse(q)?;
         let mut allowed = self.active_accounts();
         if let Some(a) = account.filter(|a| !a.is_empty()) {
@@ -598,7 +603,7 @@ impl Service {
         }
         let limit = limit.clamp(1, 200);
         // Free-text searches on the first page also match by meaning (fused with keywords).
-        let semantic = if offset == 0 && node.has_free_text() { self.semantic_ids(&node, &allowed).await } else { None };
+        let semantic = if semantic && offset == 0 && node.has_free_text() { self.semantic_ids(&node, &allowed).await } else { None };
         let kw_limit = if semantic.is_some() { limit.max(SEMANTIC_CANDIDATES) } else { limit };
         let s = self.clone();
         let (n2, allowed2) = (node.clone(), allowed.clone());

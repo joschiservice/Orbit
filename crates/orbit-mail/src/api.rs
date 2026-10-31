@@ -122,10 +122,13 @@ struct SearchBody {
     limit: Option<usize>,
     #[serde(default)]
     offset: Option<usize>,
+    /// `false`: keywords only (default: also by meaning when available).
+    #[serde(default)]
+    semantic: Option<bool>,
 }
 
 async fn search(State(st): State<ApiState>, Json(b): Json<SearchBody>) -> ApiResult<Json<Value>> {
-    let r = st.svc.search(&b.q, b.account.as_deref(), b.limit.unwrap_or(20), b.offset.unwrap_or(0)).await?;
+    let r = st.svc.search_with(&b.q, b.account.as_deref(), b.limit.unwrap_or(20), b.offset.unwrap_or(0), b.semantic.unwrap_or(true)).await?;
     Ok(Json(serde_json::to_value(r).map_err(anyhow::Error::from)?))
 }
 
