@@ -79,6 +79,8 @@ public enum Fmt {
     public static func relative(_ ms: Int64) -> String {
         guard ms > 0 else { return "—" }
         let now = Date()
+        // The formatter says "in 0 seconds" for clocks a few ms apart.
+        if now.timeIntervalSince(date(ms)) < 10 { return "just now" }
         return RelativeDateTimeFormatter().localizedString(for: min(date(ms), now), relativeTo: now)
     }
     public static func uptime(_ secs: UInt64) -> String {

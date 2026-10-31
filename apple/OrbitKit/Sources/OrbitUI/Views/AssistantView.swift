@@ -1,10 +1,9 @@
 import OrbitKit
 import SwiftUI
 
-/// Assistant: conversations, transcript with steps/sources, approvals, draft tasks, voice input.
+/// Assistant: chats on the left, the conversation with live progress on the right.
 public struct AssistantView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.horizontalSizeClass) private var sizeClass
 
     public init() {}
 
@@ -13,79 +12,206 @@ public struct AssistantView: View {
         #if os(macOS)
         HSplitView {
             ConversationList(selection: $model.activeConversationID)
-                .frame(minWidth: 220, idealWidth: 260, maxWidth: 320)
+                .frame(minWidth: 220, idealWidth: 260, maxWidth: 340)
             ConversationView(conversationID: model.activeConversationID)
-                .frame(minWidth: 420)
+                .frame(minWidth: 460)
         }
+        .background(OrbitTheme.canvas)
         #else
         NavigationStack {
             ConversationView(conversationID: model.activeConversationID)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Menu {
-                            Button { model.activeConversationID = nil } label: { Label("New Conversation", systemImage: "square.and.pencil") }
-                            Divider()
-                            ForEach(model.conversations) { c in
-                                Button(c.title) { model.activeConversationID = c.id }
-                            }
-                        } label: { Label("Conversations", systemImage: "bubble.left.and.bubble.right") }
+                    ToolbarItem(placement: .topBarLeading) { ConversationMenu() }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { model.activeConversationID = nil } label: { Label("New Chat", systemImage: "square.and.pencil") }
+                            .disabled(model.activeConversationID == nil)
                     }
                 }
-                .navigationTitle("Assistant")
+                .navigationTitle(model.conversation(model.activeConversationID)?.title ?? "Assistant")
                 .navigationBarTitleDisplayMode(.inline)
         }
         #endif
     }
 }
 
+// MARK: - Chat list
+
+/// Conversations by recency, with live status; Delete removes one (after confirming).
 struct ConversationList: View {
     @Environment(AppModel.self) private var model
     @Binding var selection: String?
+    @State private var deleting: Conversation?
 
     var body: some View {
-        List(selection: $selection) {
-            Button { selection = nil } label: { Label("New Conversation", systemImage: "square.and.pencil") }
+        VStack(spacing: 0) {
+            HStack {
+                Text("Chats").font(.headline)
+                Spacer()
+                Button { selection = nil } label: {
+                    Image(systemName: "square.and.pencil").font(.system(size: 15))
+                }
                 .buttonStyle(.borderless)
-            Section("Recent") {
-                ForEach(model.conversations) { c in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(c.title).lineLimit(1)
-                        HStack(spacing: 4) {
-                            StatusPill(status: c.status, compact: true)
-                            Text(Fmt.relative(c.updatedMs)).font(.caption2).foregroundStyle(.tertiary)
+                .help("New chat")
+                .accessibilityLabel("New chat")
+            }
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 6)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(ChatGroup.make(model.conversations)) { group in
+                        Text(group.title)
+                            .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                            .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 2)
+                        ForEach(group.items) { c in
+                            ConversationRow(conversation: c, live: model.liveTurns[c.id], selected: selection == c.id)
+                                .onTapGesture { selection = c.id }
+                                .contextMenu {
+                                    if c.isBusy {
+                                        Button { model.stop(conversation: c.id) } label: { Label("Stop", systemImage: "stop.circle") }
+                                    }
+                                    Button(role: .destructive) { deleting = c } label: { Label("Delete…", systemImage: "trash") }
+                                }
                         }
                     }
-                    .tag(Optional(c.id))
+                }
+                .padding(.horizontal, 8).padding(.bottom, 12)
+            }
+            #if os(macOS)
+            .focusable()
+            .focusEffectDisabled()
+            .onDeleteCommand { if let id = selection { deleting = model.conversation(id) } }
+            .onMoveCommand { dir in moveSelection(dir == .up ? -1 : dir == .down ? 1 : 0) }
+            #endif
+            .overlay {
+                if model.conversations.isEmpty {
+                    ContentUnavailableView("No chats yet", systemImage: "bubble.left.and.bubble.right",
+                                           description: Text("Questions you ask show up here."))
                 }
             }
         }
+        .background(.black.opacity(0.15))
+        .confirmationDialog("Delete this chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            presenting: deleting) { c in
+            Button("Delete", role: .destructive) { model.delete(conversation: c.id) }
+        } message: { c in
+            Text("“\(c.title)” is removed for good. Its approvals and draft tasks stay.")
+        }
     }
 }
 
-struct StatusPill: View {
-    let status: String
-    var compact = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+extension ConversationList {
+    /// Arrow keys move through the chats in display order.
+    func moveSelection(_ step: Int) {
+        let ids = ChatGroup.make(model.conversations).flatMap(\.items).map(\.id)
+        guard step != 0, !ids.isEmpty else { return }
+        let i = selection.flatMap { ids.firstIndex(of: $0) } ?? (step > 0 ? -1 : ids.count)
+        selection = ids[max(0, min(ids.count - 1, i + step))]
+    }
+}
 
-    var info: (String, String, Color) {
-        switch status {
-        case "thinking": ("Thinking…", "ellipsis", .blue)
-        case "waiting_approval": ("Waiting for your approval", "hand.raised", .orange)
-        case "waiting_model": ("Waiting for the model to load", "hourglass", .purple)
-        case "error": ("Something went wrong", "exclamationmark.triangle", .red)
-        default: ("Done", "checkmark", .green)
+struct ConversationRow: View {
+    let conversation: Conversation
+    let live: AssistantProgress?
+    var selected = false
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(conversation.title).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(Fmt.relative(conversation.updatedMs)).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+            }
+            subtitle.font(.caption).lineLimit(1)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(.white.opacity(selected ? 0.09 : hovering ? 0.04 : 0)))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    @ViewBuilder
+    private var subtitle: some View {
+        switch conversation.status {
+        case "thinking", "waiting_model":
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.mini)
+                Text(live?.label ?? (conversation.status == "waiting_model" ? "Waiting for the model" : "Working…"))
+            }
+            .foregroundStyle(OrbitTheme.accent)
+        case "waiting_approval":
+            Label("Needs your approval", systemImage: "hand.raised.fill").foregroundStyle(.orange)
+        case "error":
+            Label("Didn't finish", systemImage: "exclamationmark.triangle.fill").foregroundStyle(OrbitTheme.failed)
+        default:
+            Text(preview).foregroundStyle(.secondary)
         }
     }
 
-    var body: some View {
-        let (text, symbol, color) = info
-        Label(compact ? (status == "done" ? "done" : text) : text, systemImage: symbol)
-            .font(compact ? .caption2 : .caption.weight(.medium))
-            .foregroundStyle(color)
-            .symbolEffect(.variableColor.iterative, isActive: (status == "thinking" || status == "waiting_model") && !reduceMotion)
-            .lineLimit(1)
+    private var preview: String {
+        let last = conversation.messages.last { $0.role == "assistant" }?.text ?? ""
+        return last.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "\n", with: " ")
     }
 }
+
+/// Today / Yesterday / Previous 7 Days / Previous 30 Days / Older.
+struct ChatGroup: Identifiable {
+    let title: String
+    var items: [Conversation]
+    var id: String { title }
+
+    static func make(_ conversations: [Conversation], now: Date = .now, calendar: Calendar = .current) -> [ChatGroup] {
+        let today = calendar.startOfDay(for: now)
+        func title(_ c: Conversation) -> String {
+            let d = Date(timeIntervalSince1970: Double(c.updatedMs) / 1000)
+            if d >= today { return "Today" }
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: d), to: today).day ?? 0
+            switch days {
+            case ...1: return "Yesterday"
+            case ...7: return "Previous 7 Days"
+            case ...30: return "Previous 30 Days"
+            default: return "Older"
+            }
+        }
+        var groups: [ChatGroup] = []
+        for c in conversations.sorted(by: { $0.updatedMs > $1.updatedMs }) {
+            let t = title(c)
+            if let i = groups.firstIndex(where: { $0.title == t }) { groups[i].items.append(c) } else { groups.append(ChatGroup(title: t, items: [c])) }
+        }
+        return groups
+    }
+}
+
+#if os(iOS)
+/// iPhone/iPad: switch, start and delete chats from the toolbar.
+struct ConversationMenu: View {
+    @Environment(AppModel.self) private var model
+    @State private var deleting = false
+
+    var body: some View {
+        Menu {
+            Button { model.activeConversationID = nil } label: { Label("New Chat", systemImage: "square.and.pencil") }
+            if let id = model.activeConversationID {
+                Button(role: .destructive) { deleting = true } label: { Label("Delete This Chat", systemImage: "trash") }
+                    .tag(id)
+            }
+            Divider()
+            ForEach(model.conversations) { c in
+                Button { model.activeConversationID = c.id } label: {
+                    if c.id == model.activeConversationID { Label(c.title, systemImage: "checkmark") } else { Text(c.title) }
+                }
+            }
+        } label: { Label("Chats", systemImage: "bubble.left.and.bubble.right") }
+        .confirmationDialog("Delete this chat?", isPresented: $deleting) {
+            Button("Delete", role: .destructive) { if let id = model.activeConversationID { model.delete(conversation: id) } }
+        }
+    }
+}
+#endif
+
+// MARK: - Conversation
 
 struct ConversationView: View {
     @Environment(AppModel.self) private var model
@@ -95,212 +221,116 @@ struct ConversationView: View {
     @FocusState private var focused: Bool
 
     private var conversation: Conversation? { model.conversation(conversationID) }
+    private var live: AssistantProgress? { conversationID.flatMap { model.liveTurns[$0] } }
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
+            if let c = conversation {
+                transcript(c)
+            } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        if let c = conversation {
-                            ForEach(Array(c.messages.enumerated()), id: \.offset) { i, item in
-                                ChatItemView(item: item).id(i)
-                            }
-                            ForEach(c.pendingApprovals, id: \.self) { id in
-                                if let a = model.approvals.first(where: { $0.id == id }) {
-                                    ApprovalCard(approval: a)
-                                }
-                            }
-                            if let draft = c.draftTask {
-                                let live = model.tasks.first { $0.id == draft.id } ?? draft
-                                DraftTaskCard(task: live)
-                            }
-                            if c.status != "done" { StatusPill(status: c.status).padding(.leading, 4).id("status") }
-                        } else {
-                            EmptyAssistant { q in send(q) }
-                        }
-                    }
-                    .padding()
-                    .frame(maxWidth: 760)
-                    .frame(maxWidth: .infinity)
+                    EmptyAssistant { send($0) }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 60)
                 }
-                .onChange(of: conversation?.messages.count) { _, n in
-                    withAnimation { proxy.scrollTo((n ?? 1) - 1, anchor: .bottom) }
-                }
-                .onChange(of: conversation?.status) { _, _ in
-                    withAnimation { proxy.scrollTo("status", anchor: .bottom) }
-                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            composer
+            Composer(text: $text, speech: speech, busy: conversation?.isBusy == true, focused: $focused,
+                     onSend: { send(text) }, onStop: { if let id = conversationID { model.stop(conversation: id) } })
         }
+        #if os(macOS)
+        .background(OrbitTheme.canvas)
+        #else
         .orbitBackground()
+        #endif
         .task(id: conversationID) {
+            focused = true
             if let id = conversationID {
                 await model.refreshConversation(id)
-                if conversation?.status != "done" { model.poll(id) }
+                if conversation?.isBusy == true { model.poll(id) }
             }
         }
     }
 
-    private var composer: some View {
-        VStack(spacing: 6) {
-            if let err = speech.error {
-                Text(err).font(.caption).foregroundStyle(.orange)
-            }
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField(speech.isRecording ? "Listening…" : "Ask Orbit anything — “tell me when…” sets up a task",
-                          text: $text, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...5)
-                    .focused($focused)
-                    .onSubmit { send(text) }
-                    .padding(10)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                pushToTalk
-                Button { send(text) } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
+    private func transcript(_ c: Conversation) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(TranscriptBlock.make(c)) { block in
+                        switch block.kind {
+                        case .user(let item): UserMessageView(item: item)
+                        case .assistant(let item, let failed): AssistantMessageView(item: item, failed: failed)
+                        case .steps(let items): StepsView(steps: items)
+                        case .note(let item): NoteView(item: item)
+                        }
+                    }
+                    ForEach(c.pendingApprovals, id: \.self) { id in
+                        if let a = model.approvals.first(where: { $0.id == id }) { ApprovalCard(approval: a) }
+                    }
+                    if let draft = c.draftTask {
+                        DraftTaskCard(task: model.tasks.first { $0.id == draft.id } ?? draft)
+                    }
+                    if c.isBusy {
+                        LiveTurnView(conversation: c, live: live)
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(text.isEmpty ? Color.secondary : OrbitTheme.accent)
-                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-                .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityLabel("Send")
+                .padding(.horizontal, 28).padding(.vertical, 24)
+                .frame(maxWidth: 780)
+                .frame(maxWidth: .infinity)
             }
+            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+            .onChange(of: c.messages.count) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: live?.text.count) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+            .onChange(of: live?.stage) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+            .onChange(of: c.status) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
         }
-        .padding()
-        .background(.bar)
-        .onChange(of: speech.transcript) { _, t in if speech.isRecording || !t.isEmpty { text = t } }
-    }
-
-    /// Hold to talk (press and hold); tapping toggles for accessibility.
-    private var pushToTalk: some View {
-        Image(systemName: speech.isRecording ? "waveform.circle.fill" : "mic.circle")
-            .font(.system(size: 28))
-            .foregroundStyle(speech.isRecording ? Color.red : Color.secondary)
-            .scaleEffect(1 + CGFloat(speech.level) * 0.25)
-            .animation(.easeOut(duration: 0.1), value: speech.level)
-            .contentShape(Circle())
-            .gesture(
-                LongPressGesture(minimumDuration: 0.15)
-                    .onEnded { _ in Task { await speech.start() } }
-                    .sequenced(before: DragGesture(minimumDistance: 0).onEnded { _ in
-                        speech.stop()
-                    })
-            )
-            .onTapGesture {
-                if speech.isRecording { speech.stop() } else { Task { await speech.start() } }
-            }
-            .accessibilityLabel(speech.isRecording ? "Stop dictation" : "Dictate")
-            .accessibilityHint("On-device speech recognition")
-            .accessibilityAddTraits(.isButton)
     }
 
     private func send(_ q: String) {
         let q = q.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
+        guard !q.isEmpty, conversation?.isBusy != true else { return }
         if speech.isRecording { speech.stop() }
         model.ask(q, continueActive: conversationID != nil)
         text = ""
     }
 }
 
-struct EmptyAssistant: View {
-    let onPick: (String) -> Void
-    let suggestions = [
-        "What did I pay for electricity last year?",
-        "Summarize my car insurance contract",
-        "Tell me when the Steuerbescheid arrives",
-        "Restart uptime-kuma",
-        "Watch https://status.hetzner.com and tell me about incidents",
-    ]
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Image(systemName: "sparkles").font(.system(size: 40)).foregroundStyle(OrbitTheme.accent)
-            Text("Ask Orbit").font(.largeTitle.bold())
-            Text("Runs on your own models. Reads freely, asks before changing anything, and turns “tell me when…” into standing tasks.")
-                .foregroundStyle(.secondary)
-            ForEach(suggestions, id: \.self) { s in
-                Button { onPick(s) } label: {
-                    Label(s, systemImage: "text.bubble").frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.bordered)
-            }
-        }
-        .padding(.top, 40)
+/// Chat items grouped for display: consecutive steps form one timeline.
+struct TranscriptBlock: Identifiable {
+    enum Kind {
+        case user(ChatItem)
+        case assistant(ChatItem, failed: Bool)
+        case steps([ChatItem])
+        case note(ChatItem)
     }
-}
+    let id: Int
+    let kind: Kind
 
-struct ChatItemView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
-    let item: ChatItem
-    @State private var expanded = false
-
-    var body: some View {
-        switch item.role {
-        case "user":
-            HStack {
-                Spacer(minLength: 60)
-                Text(item.text)
-                    .padding(12)
-                    .background(OrbitTheme.accent.opacity(0.3), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .textSelection(.enabled)
-            }
-            .accessibilityLabel("You: \(item.text)")
-        case "step":
-            VStack(alignment: .leading, spacing: 6) {
-                Button { expanded.toggle() } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "gearshape.2").foregroundStyle(.secondary)
-                        Text(item.text).font(.callout)
-                        Text(item.intent).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        if let t = item.tier { TierBadge(t) }
-                        Spacer()
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(.tertiary)
-                    }
-                }
-                .buttonStyle(.plain)
-                if expanded {
-                    VStack(alignment: .leading) {
-                        Text("Input").font(.caption.bold())
-                        JSONText(item.input)
-                        Text("Output").font(.caption.bold())
-                        JSONText(item.output)
-                    }
-                    .padding(8)
-                    .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
-                }
-            }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Step: \(item.text), intent \(item.intent)")
-        default:
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles").foregroundStyle(OrbitTheme.accent)
-                    Text("Orbit").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    if let t = item.tier { TierBadge(t) }
-                }
-                Text((try? AttributedString(markdown: item.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(item.text))
-                    .textSelection(.enabled)
-                if !item.links.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Sources").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        ForEach(item.links, id: \.url) { l in
-                            Button {
-                                if let u = URL(string: l.url), !model.open(u) { openURL(u) }
-                            } label: {
-                                Label(l.title, systemImage: "doc.text.magnifyingglass").font(.callout)
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    static func make(_ c: Conversation) -> [TranscriptBlock] {
+        var out: [TranscriptBlock] = []
+        var steps: [ChatItem] = []
+        var stepsStart = 0
+        let lastAssistant = c.messages.lastIndex { $0.role == "assistant" }
+        func flushSteps() {
+            if !steps.isEmpty { out.append(TranscriptBlock(id: stepsStart, kind: .steps(steps))); steps = [] }
         }
+        for (i, item) in c.messages.enumerated() {
+            switch item.role {
+            case "step":
+                if steps.isEmpty { stepsStart = i }
+                steps.append(item)
+            case "user":
+                flushSteps(); out.append(TranscriptBlock(id: i, kind: .user(item)))
+            case "note":
+                flushSteps(); out.append(TranscriptBlock(id: i, kind: .note(item)))
+            default:
+                flushSteps()
+                out.append(TranscriptBlock(id: i, kind: .assistant(item, failed: c.status == "error" && i == lastAssistant)))
+            }
+        }
+        flushSteps()
+        return out
     }
 }
 

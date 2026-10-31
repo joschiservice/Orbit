@@ -384,9 +384,46 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
     public var title: String { messages.first { $0.role == "user" }?.text ?? "New conversation" }
 }
 
+/// Payload of the `assistant.progress` event: what the running turn is doing right now.
+/// Not stored; the next `assistant.updated` with a finished status supersedes it.
+public struct AssistantProgress: Codable, Sendable, Hashable {
+    public var conversationID: String = ""
+    /// "starting" | "loading" | "reading" | "thinking" | "writing" | "calling"
+    public var stage: String = ""
+    /// Ready-to-show status ("Loading gemma-4-26b-a4b", "Thinking", "Searching your mail").
+    public var label: String = ""
+    public var model: String = ""
+    public var tier: Tier?
+    /// The answer streamed so far (empty while routing or choosing a tool).
+    public var text: String = ""
+    /// The tail of the model's reasoning while it thinks.
+    public var reasoning: String = ""
+    /// Load progress 0...1 when known.
+    public var progress: Double?
+    /// The intent being called (stage "calling").
+    public var intent: String = ""
+
+    enum CodingKeys: String, CodingKey {
+        case conversationID = "conversation_id", stage, label, model, tier, text, reasoning, progress, intent
+    }
+
+    public init(conversationID: String, stage: String, label: String, model: String = "", tier: Tier? = nil, text: String = "",
+                reasoning: String = "", progress: Double? = nil, intent: String = "") {
+        self.conversationID = conversationID; self.stage = stage; self.label = label; self.model = model; self.tier = tier
+        self.text = text; self.reasoning = reasoning; self.progress = progress; self.intent = intent
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        conversationID = c.lenient(.conversationID, ""); stage = c.lenient(.stage, ""); label = c.lenient(.label, "")
+        model = c.lenient(.model, ""); tier = c.optional(.tier); text = c.lenient(.text, "")
+        reasoning = c.lenient(.reasoning, ""); progress = c.optional(.progress); intent = c.lenient(.intent, "")
+    }
+}
+
 /// `#[serde(default)] struct ChatItem`
 public struct ChatItem: Codable, Sendable, Hashable {
-    /// "user" | "assistant" | "step"
+    /// "user" | "assistant" | "step" | "note" (e.g. "Stopped")
     public var role: String = ""
     public var text: String = ""
     public var tsMs: Int64 = 0

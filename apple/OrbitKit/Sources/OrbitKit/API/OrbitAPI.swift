@@ -101,6 +101,12 @@ public final class OrbitAPI: Sendable {
     public func conversations(limit: Int = 50) async throws -> [Conversation] {
         try await call("assistant.list", ["limit": .number(Double(limit))])
     }
+    /// Stop the running turn; what was streamed of the answer is kept.
+    @discardableResult
+    public func cancelConversation(_ id: String) async throws -> Conversation { try await call("assistant.cancel", ["id": .string(id)]) }
+    public func deleteConversation(_ id: String) async throws {
+        let _: JSONValue = try await call("assistant.delete", ["id": .string(id)])
+    }
 
     // MARK: approvals
 

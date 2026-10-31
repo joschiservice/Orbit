@@ -93,6 +93,8 @@ node with `anchor = true` in config.
 | `assistant.ask` *(anchor)* | `{text, conversation_id?}` → `Conversation` (returns immediately, status `thinking`) |
 | `assistant.get` *(anchor)* | `{id}` → `Conversation` |
 | `assistant.list` *(anchor)* | `{limit}` → `[Conversation]` |
+| `assistant.cancel` *(anchor)* | `{id}` → `Conversation`: stops the running turn; what was streamed of the answer is kept, followed by a `note` item "Stopped" |
+| `assistant.delete` *(anchor)* | `{id}` → `{deleted}`: stops and removes the conversation (its approvals and draft task stay); emits `assistant.deleted` |
 | `approvals.list` *(anchor)* | `{state?}` → `[Approval]` |
 | `approvals.decide` *(anchor)* | `{id, approve, remember}` → `Approval` (`remember` adds a `Grant` for write) |
 | `tasks.list` *(anchor)* | `{}` → `[TaskSpec]` (from config) |
@@ -131,7 +133,20 @@ are registered on the anchor only, so clients (CLI, app) can send them to any no
 
 Events (subscribe with globs): `orbit.service.state_changed`, `orbit.node.online`,
 `orbit.node.offline`, `paperless.document_added`, `mail.received`, `assistant.updated`
-(`{conversation_id, status}`), `approvals.created`, `tasks.run` (`TaskRun`), `config.changed`.
+(`{conversation_id, status}`), `assistant.deleted` (`{conversation_id}`), `approvals.created`,
+`tasks.run` (`TaskRun`), `config.changed`.
+
+Live progress (not stored, throttled): `llm.progress` (`LlmProgress`) is emitted by the
+adapter serving a `llm.chat` that carries a `stream_id`: `stage` loading → reading (prompt
+processing, until the first token) → thinking (reasoning tokens; `reasoning` = the last
+~400 chars) → writing (`text` = reply so far). The assistant streams every model call of a
+turn and re-emits `assistant.progress` `{conversation_id, stage, label, tier, model, text,
+reasoning, progress, intent}`: `label` is ready to show ("Loading gemma-4-26b-a4b",
+"Reading the prompt", "Thinking", "Writing", or what the step is for), `text` is the answer
+so far (pulled out of the half-written JSON once the model commits to answering; empty
+while routing or choosing an intent), and stage `calling` (+ `intent`) marks each intent
+call. Clients keep the last one per conversation until `assistant.updated` reports a
+finished status.
 
 Event relay: the anchor subscribes to every online peer with patterns `["@own", "*"]` and
 re-emits those events on its own bus (`event.node` keeps the origin), so the scheduler
@@ -154,7 +169,8 @@ Adapters:
 * `paperless.tag_document {id, tags}` (write), `paperless.list_tags` (read), `paperless.delete_document {id}` (destructive)
 * event `paperless.document_added {id,title,url,created,correspondent,tags,content_excerpt}`
 * `lmstudio.status`, `lmstudio.list_models` (read), `lmstudio.load_model|unload_model {model}` (write)
-* `llm.chat` (internal, read): `ChatRequest` → `ChatResponse`; `llm.status` (internal) → `{quick:{available,model,loaded}, work:{...}}`
+* `llm.chat` (internal, read): `ChatRequest` → `ChatResponse` (with `stream_id`, LM Studio
+  streams and emits `llm.progress`); `llm.status` (internal) → `{quick:{available,model,loaded}, work:{...}}`
 * `web.fetch {url, selector?}` → `{url,status,title,text,region_text,hash,fetched_ms,cached}` (read; ≤1 fetch per URL / 15 min, robots.txt respected; serves cache inside the window)
 
 * `mail.search`, `mail.get`, `mail.thread`, `mail.accounts` (read), `mail.sync`, `mail.to_paperless` (write), event `mail.received` (see "Mail")

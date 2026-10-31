@@ -234,6 +234,32 @@ public final class MockBackend: OrbitBackend {
                 guard let c = w.conversations.first(where: { $0.id == id }) else { throw OrbitError.notFound("conversation \(id)") }
                 return try JSONValue(encoding: c)
             }
+        case "assistant.cancel":
+            let id = p["id"].stringValue ?? ""
+            return try mutate { w in
+                guard let i = w.conversations.firstIndex(where: { $0.id == id }) else { throw OrbitError.notFound("conversation \(id)") }
+                if w.conversations[i].status != "done" && w.conversations[i].status != "error" {
+                    w.stoppedTurns.insert(id)
+                    if let partial = w.liveText.removeValue(forKey: id), !partial.isEmpty {
+                        w.conversations[i].messages.append(ChatItem(role: "assistant", text: partial, tier: .quick))
+                    }
+                    w.conversations[i].messages.append(ChatItem(role: "note", text: "Stopped"))
+                    w.conversations[i].status = "done"
+                    w.conversations[i].pendingApprovals = []
+                    w.conversations[i].updatedMs = Clock.nowMs
+                    w.emit("assistant.updated", node: "vps", ["conversation_id": .string(id), "status": "done"])
+                }
+                return try JSONValue(encoding: w.conversations[i])
+            }
+        case "assistant.delete":
+            let id = p["id"].stringValue ?? ""
+            return mutate { w in
+                let had = w.conversations.contains { $0.id == id }
+                w.conversations.removeAll { $0.id == id }
+                w.stoppedTurns.insert(id)
+                if had { w.emit("assistant.deleted", node: "vps", ["conversation_id": .string(id)]) }
+                return ["deleted": .bool(had)]
+            }
         case "assistant.list":
             let limit = p["limit"].intValue ?? 50
             return try mutate { w in
@@ -547,6 +573,7 @@ public final class MockBackend: OrbitBackend {
         let conv: Conversation = mutate { w in
             let now = Clock.nowMs
             if let id = conversationID, let i = w.conversations.firstIndex(where: { $0.id == id }) {
+                w.stoppedTurns.remove(id)
                 w.conversations[i].messages.append(ChatItem(role: "user", text: text, tsMs: now))
                 w.conversations[i].status = "thinking"
                 w.conversations[i].updatedMs = now
@@ -566,7 +593,7 @@ public final class MockBackend: OrbitBackend {
     private func script(for text: String, conv id: String) {
         let lower = text.lowercased()
         let update: @Sendable (inout MockWorld, (inout Conversation) -> Void) -> Void = { w, body in
-            guard let i = w.conversations.firstIndex(where: { $0.id == id }) else { return }
+            guard !w.stoppedTurns.contains(id), let i = w.conversations.firstIndex(where: { $0.id == id }) else { return }
             body(&w.conversations[i])
             w.conversations[i].updatedMs = Clock.nowMs
             w.emit("assistant.updated", node: "vps", ["conversation_id": .string(id), "status": .string(w.conversations[i].status)])
@@ -645,42 +672,72 @@ public final class MockBackend: OrbitBackend {
         }
 
         let needsWork = ["summar", "explain", "compare", "zusammenfass", "analy"].contains { lower.contains($0) }
-        var t = 0.7
-        if needsWork {
-            later(t) { w in update(&w) { c in c.status = "waiting_model" } }
-            t += 2.2
-            later(t) { w in
-                if let i = w.models.firstIndex(where: { $0.tier == .work }) { w.models[i].loaded = true }
-                update(&w) { c in c.status = "thinking" }
-            }
-            t += 0.3
+        let tier: Tier = needsWork ? .work : .quick
+        let progress: @Sendable (inout MockWorld, AssistantProgress) -> Void = { w, p in
+            guard !w.stoppedTurns.contains(id) else { return }
+            if !p.text.isEmpty { w.liveText[id] = p.text }
+            w.emit("assistant.progress", node: "vps", (try? JSONValue(encoding: p)) ?? [:])
         }
-        later(t) { w in
-            let docs = w.matchDocuments(lower)
-            update(&w) { c in
-                c.messages.append(ChatItem(role: "step", text: "Searched paperless for “\(MockWorld.keywords(lower).joined(separator: " "))”",
-                                           intent: "paperless.search",
-                                           input: ["query": .string(MockWorld.keywords(lower).joined(separator: " ")), "limit": 5],
-                                           output: ["count": .number(Double(docs.count))], tier: .quick))
-            }
-        }
-        t += 1.4
-        later(t) { w in
+        let query = MockWorld.keywords(lower).joined(separator: " ")
+        // Decide the answer now; it is streamed below.
+        let (docs, body): ([PaperlessDocument], String) = mutate { w in
             let docs = Array(w.matchDocuments(lower).prefix(3))
+            guard let d = docs.first else {
+                return (docs, "I couldn't find anything about that in paperless. Want me to set up a task that tells you when a matching document arrives?")
+            }
+            let body = needsWork
+                ? "Here's the gist of **\(d.title)** (\(d.correspondent), \(d.created)): \(d.snippet). \(docs.count > 1 ? "I also found \(docs.count - 1) related document\(docs.count > 2 ? "s" : "")." : "")"
+                : "The best match is **\(d.title)** from \(d.correspondent) (\(d.created)): \(d.snippet)."
+            return (docs, body)
+        }
+        let model = needsWork ? "qwen/qwen3.8-27b" : "google/gemma-4-26b-a4b"
+        var t = 0.2
+        later(t) { w in progress(&w, AssistantProgress(conversationID: id, stage: "starting", label: "Understanding your request", tier: .quick)) }
+        t += 0.6
+        later(t) { w in progress(&w, AssistantProgress(conversationID: id, stage: "calling", label: "Searching paperless for “\(query)”",
+                                                       intent: "paperless.search")) }
+        t += 0.8
+        later(t) { w in
             update(&w) { c in
-                if docs.isEmpty {
-                    c.messages.append(ChatItem(role: "assistant",
-                                               text: "I couldn't find anything about that in paperless. Want me to set up a task that tells you when a matching document arrives?",
-                                               tier: needsWork ? .work : .quick))
-                } else {
-                    let d = docs[0]
-                    let body = needsWork
-                        ? "Here's the gist of **\(d.title)** (\(d.correspondent), \(d.created)): \(d.snippet). \(docs.count > 1 ? "I also found \(docs.count - 1) related document\(docs.count > 2 ? "s" : "")." : "")"
-                        : "The best match is **\(d.title)** from \(d.correspondent) (\(d.created)): \(d.snippet)."
-                    c.messages.append(ChatItem(role: "assistant", text: body,
-                                               links: docs.map { SourceLink(title: $0.title, url: $0.url) },
-                                               tier: needsWork ? .work : .quick))
+                c.messages.append(ChatItem(role: "step", text: "Searched paperless for “\(query)”", intent: "paperless.search",
+                                           input: ["query": .string(query), "limit": 5], output: ["count": .number(Double(docs.count))],
+                                           tier: .quick))
+            }
+        }
+        if needsWork {
+            for step in 0...8 {
+                later(t + Double(step) * 0.3) { w in
+                    if step == 8, let i = w.models.firstIndex(where: { $0.tier == .work }) { w.models[i].loaded = true }
+                    progress(&w, AssistantProgress(conversationID: id, stage: "loading", label: "Loading qwen3.8-27b", model: model,
+                                                   tier: .work, progress: Double(step) / 8))
                 }
+            }
+            t += 2.7
+        }
+        later(t) { w in progress(&w, AssistantProgress(conversationID: id, stage: "reading", label: "Reading the prompt", model: model, tier: tier)) }
+        t += 0.5
+        let thoughts = ["The user wants", "The user wants a short answer from their documents.",
+                        "The user wants a short answer from their documents. The search found \(docs.count) match\(docs.count == 1 ? "" : "es"); the first one fits best."]
+        for (i, r) in thoughts.enumerated() {
+            later(t + Double(i) * 0.35) { w in
+                progress(&w, AssistantProgress(conversationID: id, stage: "thinking", label: "Thinking", model: model, tier: tier, reasoning: r))
+            }
+        }
+        t += Double(thoughts.count) * 0.35
+        let words = body.split(separator: " ", omittingEmptySubsequences: false)
+        let chunks = stride(from: 3, through: words.count + 2, by: 3).map { min($0, words.count) }
+        for (i, n) in chunks.enumerated() {
+            later(t + Double(i) * 0.12) { w in
+                progress(&w, AssistantProgress(conversationID: id, stage: "writing", label: "Writing", model: model, tier: tier,
+                                               text: words.prefix(n).joined(separator: " ")))
+            }
+        }
+        t += Double(chunks.count) * 0.12 + 0.1
+        later(t) { w in
+            w.liveText[id] = nil
+            update(&w) { c in
+                c.messages.append(ChatItem(role: "assistant", text: body, links: docs.map { SourceLink(title: $0.title, url: $0.url) },
+                                           tier: tier))
                 c.status = "done"
             }
         }

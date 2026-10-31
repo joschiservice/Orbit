@@ -65,6 +65,8 @@ public final class AppModel {
     public var approvals: [Approval] = []
     public var tasks: [TaskSpec] = []
     public var conversations: [Conversation] = []
+    /// What each running turn is doing right now (`assistant.progress`), by conversation id.
+    public var liveTurns: [String: AssistantProgress] = [:]
     public var conflicts: [Conflict] = []
     public var config = OrbitConfig()
     public var modelsStatus: ModelsStatus?
@@ -211,7 +213,20 @@ public final class AppModel {
             Task { if let n = try? await api.nodes() { nodes = n; scheduleSnapshot() } }
         case "assistant.updated":
             let id = ev.payload["conversation_id"].stringValue ?? ""
-            Task { await refreshConversation(id) }
+            let status = ev.payload["status"].stringValue ?? ""
+            Task {
+                await refreshConversation(id)
+                // Cleared only after the final message is loaded, so the streamed text
+                // doesn't blink out before the answer replaces it.
+                if status != "thinking" && status != "waiting_model" { liveTurns[id] = nil }
+            }
+        case "assistant.progress":
+            if let p: AssistantProgress = try? ev.payload.decode(), !p.conversationID.isEmpty,
+               conversation(p.conversationID)?.isBusy != false {
+                liveTurns[p.conversationID] = p
+            }
+        case "assistant.deleted":
+            if let id = ev.payload["conversation_id"].stringValue { forget(conversation: id) }
         case "approvals.created":
             Task { await refreshApprovals() }
         case "tasks.run":
@@ -276,6 +291,7 @@ public final class AppModel {
     private func mergeConversations(_ list: [Conversation]) {
         for c in list {
             if let i = conversations.firstIndex(where: { $0.id == c.id }) { conversations[i] = c } else { conversations.append(c) }
+            if !c.isBusy { liveTurns[c.id] = nil }
         }
         conversations.sort { $0.updatedMs > $1.updatedMs }
     }
@@ -354,6 +370,28 @@ public final class AppModel {
             self.activeConversationID = conv.id
             self.poll(conv.id)
         }
+    }
+
+    /// Stop the running turn of a conversation (keeps what was written so far).
+    public func stop(conversation id: String) {
+        perform {
+            let c = try await self.api.cancelConversation(id)
+            self.mergeConversations([c])
+            self.liveTurns[id] = nil
+        }
+    }
+
+    public func delete(conversation id: String) {
+        perform {
+            try await self.api.deleteConversation(id)
+            self.forget(conversation: id)
+        }
+    }
+
+    private func forget(conversation id: String) {
+        conversations.removeAll { $0.id == id }
+        liveTurns[id] = nil
+        if activeConversationID == id { activeConversationID = nil }
     }
 
     /// Poll `assistant.get` while a conversation is busy (events also trigger refreshes).

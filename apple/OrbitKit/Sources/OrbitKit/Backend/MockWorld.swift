@@ -59,6 +59,10 @@ struct MockWorld: Sendable {
     var audit: [AuditEntry] = []
     var nextAuditID: Int64 = 1000
     var conversations: [Conversation] = []
+    /// Turns stopped with `assistant.cancel` (their scripted steps are skipped).
+    var stoppedTurns: Set<String> = []
+    /// The answer streamed so far per conversation.
+    var liveText: [String: String] = [:]
     var pushRegistered = false
     var tick = 0
     var outbox: [OrbitEvent] = []
