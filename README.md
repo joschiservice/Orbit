@@ -33,7 +33,8 @@ deploy/install.sh            # or see "Linux build" below for the VPS
 **Updating** a node later: `deploy/update.sh` builds, installs the binaries that changed and
 restarts the services that run them (`orbit-mail`, `orbit-agent`). `--pull` runs
 `git pull --ff-only` first; `deploy/update.sh --host vps` does that over ssh in the VPS's
-checkout (`REMOTE_REPO`, default `~/Orbit`).
+checkout (`REMOTE_REPO`, default `~/Orbit`). Run `deploy/update.sh --link` once to keep the
+binaries in `~/.orbit/bin` behind symlinks in `/usr/local/bin`; after that updates don't need sudo.
 
 **1. The Mac is the first node** (it holds `owner.key`; back that file up).
 To make the VPS the anchor instead, drop `--anchor` here and pass it to `join` in step 2.
