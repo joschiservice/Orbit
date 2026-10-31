@@ -557,13 +557,17 @@ impl MailIndex {
     }
 
     /// Search. Results are BM25-ranked when the query has free text, else newest first.
-    pub fn search(&self, q: &Node, opts: &SearchOpts) -> Result<SearchResult> {
+    pub fn search(&self, q: &Node, opts: &SearchOpts) -> Result<SearchResult> { self.search_fuzzy(q, opts, true) }
+
+    /// [`MailIndex::search`]; `allow_fuzzy: false` skips the typo-tolerant retry (used
+    /// when matches by meaning cover loose queries; its loose hits would only add noise).
+    pub fn search_fuzzy(&self, q: &Node, opts: &SearchOpts, allow_fuzzy: bool) -> Result<SearchResult> {
         if opts.accounts.is_empty() {
             return Ok(SearchResult::default());
         }
         let (mut total, mut top, mut query) = self.run(q, opts, false)?;
         let mut fuzzy = false;
-        if total < FUZZY_THRESHOLD && q.has_free_text() {
+        if allow_fuzzy && total < FUZZY_THRESHOLD && q.has_free_text() {
             let (t2, top2, q2) = self.run(q, opts, true)?;
             if t2 > total {
                 (total, top, query, fuzzy) = (t2, top2, q2, true);

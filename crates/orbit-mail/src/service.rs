@@ -607,7 +607,9 @@ impl Service {
         let kw_limit = if semantic.is_some() { limit.max(SEMANTIC_CANDIDATES) } else { limit };
         let s = self.clone();
         let (n2, allowed2) = (node.clone(), allowed.clone());
-        let res = tokio::task::spawn_blocking(move || s.index.search(&n2, &SearchOpts { accounts: allowed2, limit: kw_limit, offset })).await??;
+        let fuzzy = semantic.is_none();
+        let res = tokio::task::spawn_blocking(move || s.index.search_fuzzy(&n2, &SearchOpts { accounts: allowed2, limit: kw_limit, offset }, fuzzy))
+            .await??;
         let mut out = SearchResponse { total: res.total, fuzzy: res.fuzzy, semantic: semantic.is_some(), ..Default::default() };
         let snippets: HashMap<String, String> = res.hits.iter().map(|h| (h.id.clone(), h.snippet.clone())).collect();
         let ranked: Vec<(String, f32)> = match semantic {
