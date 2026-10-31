@@ -87,10 +87,9 @@ fn chat_body_shape() {
             {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
         ]})
     );
-    assert_eq!(b["response_format"]["type"], "json_schema");
-    assert_eq!(b["response_format"]["json_schema"]["name"], "Price_check");
-    assert_eq!(b["response_format"]["json_schema"]["strict"], true);
-    assert_eq!(b["response_format"]["json_schema"]["schema"]["properties"]["price"]["type"], "number");
+    assert!(b.get("response_format").is_none());
+    let system = b["messages"][0]["content"].as_str().unwrap();
+    assert!(system.starts_with("sys\n\n") && system.contains(SCHEMA_RULE) && system.contains(r#""price":{"type":"number"}"#), "{system}");
 
     let plain = build_chat_body(&ChatRequest { messages: vec![ChatMessage::user("hi")], ..Default::default() }, "m", None).unwrap();
     assert!(plain.get("ttl").is_none());
@@ -130,8 +129,9 @@ async fn work_tier_chat_sets_ttl_and_strips_think() {
     assert_eq!(bodies.len(), 1);
     assert_eq!(bodies[0]["model"], "qwen/qwen-work");
     assert_eq!(bodies[0]["ttl"], 600);
-    assert_eq!(bodies[0]["response_format"]["json_schema"]["name"], "orbit_response");
-    assert_eq!(bodies[0]["response_format"]["json_schema"]["strict"], true);
+    assert!(bodies[0].get("response_format").is_none());
+    assert_eq!(bodies[0]["messages"][0]["role"], "system");
+    assert!(bodies[0]["messages"][0]["content"].as_str().unwrap().starts_with(SCHEMA_RULE));
 }
 
 #[tokio::test]

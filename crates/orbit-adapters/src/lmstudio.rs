@@ -570,6 +570,9 @@ fn validate_chat(req: &ChatRequest) -> Result<()> {
     Ok(())
 }
 
+/// Appended to the system prompt when a reply must match a JSON schema.
+pub const SCHEMA_RULE: &str = "Reply with only one JSON object that matches this JSON Schema. No prose, no code fences.";
+
 /// Build the OpenAI-compatible request body.
 pub fn build_chat_body(req: &ChatRequest, model: &str, ttl: Option<u64>) -> Result<Value> {
     validate_chat(req)?;
@@ -595,17 +598,19 @@ pub fn build_chat_body(req: &ChatRequest, model: &str, ttl: Option<u64>) -> Resu
     if let Some(t) = req.max_tokens {
         body["max_tokens"] = json!(t);
     }
+    // The schema goes into the prompt, not `response_format`: LM Studio's constrained
+    // decoding derails some models (Gemma 4 on MLX loops on a phrase until max_tokens at
+    // any temperature). Callers validate the reply and ask again when it doesn't match.
     if let Some(schema) = &req.json_schema {
-        let name = schema
-            .get("title")
-            .and_then(|t| t.as_str())
-            .map(|t| t.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect::<String>())
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| "orbit_response".into());
-        body["response_format"] = json!({
-            "type": "json_schema",
-            "json_schema": {"name": name, "schema": schema, "strict": true},
-        });
+        let rule = format!("{SCHEMA_RULE}\n{schema}");
+        let messages = body["messages"].as_array_mut().expect("messages array");
+        match messages.first_mut().filter(|m| m["role"] == "system") {
+            Some(first) => {
+                let text = first["content"].as_str().unwrap_or("").to_string();
+                first["content"] = json!(format!("{text}\n\n{rule}"));
+            }
+            None => messages.insert(0, json!({"role": "system", "content": rule})),
+        }
     }
     if let Some(ttl) = ttl {
         body["ttl"] = json!(ttl);
