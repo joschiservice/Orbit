@@ -580,11 +580,14 @@ background task embeds the newest mail first, then wakes on new mail; while Loca
 model is unavailable it backs off (state `waiting`). When the embedding model changes,
 stored vectors of the old model are dropped and rebuilt.
 
-Searches with free text on the first page fuse two ranked lists with reciprocal rank
-fusion (k = 60): the keyword hits and up to 50 messages by meaning (cosine ≥ 0.3 and
-within 0.15 of the best), restricted to messages that pass the query's other terms
-(`from:`, dates, labels, accounts, exclusions) via the keyword index. Without Local AI,
-search is keyword-only (`semantic: false`).
+Searches with free text on the first page rank the union of the keyword hits and up to
+50 messages by meaning (cosine ≥ 0.3 and within 0.15 of the best; restricted to messages
+that pass the query's other terms — `from:`, dates, labels, accounts, exclusions — via the
+keyword index) by each message's similarity to the query plus a keyword bonus of
+0.12 / (rank + 1) (half for the typo-tolerant retry). Plain rank fusion let weak keyword
+hits of natural questions tie with the best match by meaning; on a test set of 32
+questions about real mail (several languages) this ranking put the asked-for mail first
+14 times and in the top 5 25 times, keyword search 2 and 2. Without Local AI, search is keyword-only (`semantic: false`).
 
 ### `mail` adapter (kind `mail`)
 

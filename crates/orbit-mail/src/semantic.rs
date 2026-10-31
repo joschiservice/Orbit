@@ -185,6 +185,13 @@ impl VecIndex {
 
     /// The `k` messages whose best chunk is most similar to `query` (cosine).
     pub fn search(&self, query: &[f32], k: usize) -> Vec<(String, f32)> {
+        let mut out = self.similarities(query);
+        out.truncate(k);
+        out
+    }
+
+    /// Every message's best-chunk similarity to `query`, highest first.
+    pub fn similarities(&self, query: &[f32]) -> Vec<(String, f32)> {
         let q = normalize(query);
         if self.dims == 0 || q.len() != self.dims {
             return vec![];
@@ -200,7 +207,6 @@ impl VecIndex {
         }
         let mut out: Vec<(String, f32)> = best.into_iter().map(|(m, s)| (m.to_string(), s)).collect();
         out.sort_by(|a, b| b.1.total_cmp(&a.1));
-        out.truncate(k);
         out
     }
 }
@@ -480,21 +486,25 @@ async fn index_missing(svc: &Arc<Service>, sem: &Arc<Semantic>, model: &str) -> 
     }
 }
 
-/// Reciprocal rank fusion of ranked id lists (`k` = 60).
-pub fn fuse(lists: &[Vec<String>]) -> Vec<(String, f32)> {
+/// Bonus for the keyword hit at rank 0 (rank r gets `KEYWORD_BOOST / (r + 1)`); hits of
+/// the typo-tolerant retry get half.
+pub const KEYWORD_BOOST: f32 = 0.12;
+
+/// Rank the union of keyword hits and matches by meaning: each message's similarity to the
+/// query plus a bonus for its keyword rank. Keyword hits without a vector yet (backfill
+/// still running) count as `floor`.
+pub fn rank(keyword: &[String], keyword_fuzzy: bool, meaning: &[(String, f32)], sims: &HashMap<String, f32>, floor: f32) -> Vec<(String, f32)> {
+    let boost = if keyword_fuzzy { KEYWORD_BOOST / 2.0 } else { KEYWORD_BOOST };
     let mut score: HashMap<&str, f32> = HashMap::new();
-    let mut first_seen: Vec<&str> = vec![];
-    for list in lists {
-        for (rank, id) in list.iter().enumerate() {
-            let e = score.entry(id.as_str()).or_insert_with(|| {
-                first_seen.push(id.as_str());
-                0.0
-            });
-            *e += 1.0 / (60.0 + rank as f32 + 1.0);
-        }
+    for (id, s) in meaning {
+        score.insert(id, *s);
     }
-    let mut out: Vec<(String, f32)> = first_seen.into_iter().map(|id| (id.to_string(), score[id])).collect();
-    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    for (r, id) in keyword.iter().enumerate() {
+        let base = sims.get(id).copied().unwrap_or(floor);
+        *score.entry(id).or_insert(base) += boost / (r as f32 + 1.0);
+    }
+    let mut out: Vec<(String, f32)> = score.into_iter().map(|(id, s)| (id.to_string(), s)).collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     out
 }
 
@@ -558,13 +568,20 @@ mod tests {
     }
 
     #[test]
-    fn reciprocal_rank_fusion() {
-        let kw = vec!["a".to_string(), "b".into(), "c".into()];
-        let sem = vec!["c".to_string(), "d".into()];
-        let f: Vec<String> = fuse(&[kw, sem]).into_iter().map(|x| x.0).collect();
-        // c is in both lists, so it wins; then a (rank 1 keyword), then d (rank 2 semantic) ~ b.
-        assert_eq!(f[0], "c");
-        assert_eq!(f[1], "a");
-        assert_eq!(f.len(), 4);
+    fn meaning_first_ranking() {
+        let sims: HashMap<String, f32> = [("junk", 0.2), ("target", 0.71), ("related", 0.58), ("exact", 0.45)]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        let meaning = vec![("target".to_string(), 0.71), ("related".to_string(), 0.58)];
+        // A weak keyword hit doesn't beat a strong match by meaning.
+        let r = rank(&["junk".into()], false, &meaning, &sims, 0.3);
+        assert_eq!(r.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["target", "related", "junk"]);
+        // A keyword hit that also means something close moves up (0.45 + 0.12 > 0.56).
+        let r = rank(&["exact".into()], false, &[("related".to_string(), 0.56)], &sims, 0.3);
+        assert_eq!(r[0].0, "exact");
+        // Fuzzy hits get half the bonus; unembedded hits count as the floor.
+        let r = rank(&["new".into()], true, &[], &sims, 0.3);
+        assert!((r[0].1 - (0.3 + KEYWORD_BOOST / 2.0)).abs() < 1e-6);
     }
 }

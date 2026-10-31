@@ -480,10 +480,11 @@ impl Service {
         }
     }
 
-    /// Message ids by meaning for `node`'s free text, best first, that also satisfy its
-    /// filters. `None` when semantic search can't run (not enabled, nothing indexed yet,
-    /// Local AI away); keyword search then works alone.
-    async fn semantic_ids(self: &Arc<Self>, node: &query::Node, accounts: &[String]) -> Option<Vec<String>> {
+    /// Matches by meaning for `node`'s free text that satisfy its filters, best first, plus
+    /// every message's similarity (to score keyword hits). `None` when semantic search
+    /// can't run (not enabled, nothing indexed yet, Local AI away); keyword search then
+    /// works alone.
+    async fn semantic_ids(self: &Arc<Self>, node: &query::Node, accounts: &[String]) -> Option<(Vec<(String, f32)>, HashMap<String, f32>)> {
         let sem = self.semantic.get()?;
         let model = {
             let idx = sem.index.read().unwrap();
@@ -504,14 +505,16 @@ impl Service {
         if crate::semantic::model_key(&got) != model {
             return None;
         }
-        let cands = sem.index.read().unwrap().search(&v[0], SEMANTIC_CANDIDATES);
+        let all = sem.index.read().unwrap().similarities(&v[0]);
         // Weak matches only add noise: keep those close to the best one.
-        let best = cands.first().map(|c| c.1).unwrap_or(0.0);
-        let cands: Vec<String> = cands.into_iter().filter(|c| c.1 >= SEMANTIC_MIN && c.1 >= best - SEMANTIC_SPREAD).map(|c| c.0).collect();
+        let best = all.first().map(|c| c.1).unwrap_or(0.0);
+        let cands: Vec<(String, f32)> =
+            all.iter().take(SEMANTIC_CANDIDATES).filter(|c| c.1 >= SEMANTIC_MIN && c.1 >= best - SEMANTIC_SPREAD).cloned().collect();
         let s = self.clone();
-        let (filter, accounts2, ids) = (node.without_free_text(), accounts.to_vec(), cands.clone());
+        let ids: Vec<String> = cands.iter().map(|c| c.0.clone()).collect();
+        let (filter, accounts2) = (node.without_free_text(), accounts.to_vec());
         let allowed = tokio::task::spawn_blocking(move || s.index.filter_ids(&filter, &accounts2, &ids)).await.ok()?.ok()?;
-        Some(cands.into_iter().filter(|id| allowed.contains(id)).collect())
+        Some((cands.into_iter().filter(|c| allowed.contains(&c.0)).collect(), all.into_iter().collect()))
     }
 
     /// Re-derive the index document of a message from its blob (full) or snippet (light).
@@ -607,17 +610,15 @@ impl Service {
         let kw_limit = if semantic.is_some() { limit.max(SEMANTIC_CANDIDATES) } else { limit };
         let s = self.clone();
         let (n2, allowed2) = (node.clone(), allowed.clone());
-        let fuzzy = semantic.is_none();
-        let res = tokio::task::spawn_blocking(move || s.index.search_fuzzy(&n2, &SearchOpts { accounts: allowed2, limit: kw_limit, offset }, fuzzy))
-            .await??;
+        let res = tokio::task::spawn_blocking(move || s.index.search(&n2, &SearchOpts { accounts: allowed2, limit: kw_limit, offset })).await??;
         let mut out = SearchResponse { total: res.total, fuzzy: res.fuzzy, semantic: semantic.is_some(), ..Default::default() };
         let snippets: HashMap<String, String> = res.hits.iter().map(|h| (h.id.clone(), h.snippet.clone())).collect();
         let ranked: Vec<(String, f32)> = match semantic {
-            Some(sem) => {
+            Some((meaning, sims)) => {
                 let kw: Vec<String> = res.hits.iter().map(|h| h.id.clone()).collect();
-                let fused = crate::semantic::fuse(&[kw, sem]);
-                out.total = out.total.max(fused.len());
-                fused.into_iter().take(limit).collect()
+                let ranked = crate::semantic::rank(&kw, res.fuzzy, &meaning, &sims, SEMANTIC_MIN);
+                out.total = out.total.max(ranked.len());
+                ranked.into_iter().take(limit).collect()
             }
             None => res.hits.iter().map(|h| (h.id.clone(), h.score)).collect(),
         };
