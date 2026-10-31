@@ -227,7 +227,16 @@ public final class MockBackend: OrbitBackend {
 
         // assistant
         case "assistant.ask":
-            return try JSONValue(encoding: ask(p["text"].stringValue ?? "", conversationID: p["conversation_id"].stringValue))
+            return try JSONValue(encoding: ask(p["text"].stringValue ?? "", conversationID: p["conversation_id"].stringValue,
+                                               model: p["model"].stringValue))
+        case "assistant.models":
+            return try mutate { w in
+                let auto = AssistantModels.Auto(quick: w.models.first { $0.tier == .quick }?.key ?? "",
+                                                work: w.models.first { $0.tier == .work }?.key ?? "")
+                let models = w.models.filter { !$0.type.contains("embed") }
+                    .map { AssistantModels.Model(id: $0.key, title: $0.displayName, loaded: $0.loaded, sizeBytes: $0.sizeBytes) }
+                return try JSONValue(encoding: AssistantModels(auto: auto, models: models))
+            }
         case "assistant.get":
             let id = p["id"].stringValue ?? ""
             return try mutate { w in
@@ -567,13 +576,14 @@ public final class MockBackend: OrbitBackend {
 
     // MARK: assistant
 
-    private func ask(_ text: String, conversationID: String?) throws -> Conversation {
+    private func ask(_ text: String, conversationID: String?, model: String? = nil) throws -> Conversation {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw OrbitError.invalid("empty request") }
         let conv: Conversation = mutate { w in
             let now = Clock.nowMs
             if let id = conversationID, let i = w.conversations.firstIndex(where: { $0.id == id }) {
                 w.stoppedTurns.remove(id)
+                if let model { w.conversations[i].model = model }
                 w.conversations[i].messages.append(ChatItem(role: "user", text: text, tsMs: now))
                 w.conversations[i].status = "thinking"
                 w.conversations[i].updatedMs = now
@@ -581,7 +591,7 @@ public final class MockBackend: OrbitBackend {
                 return w.conversations[i]
             }
             let c = Conversation(id: "conv-\(Self.hex(4))", createdMs: now, updatedMs: now, status: "thinking",
-                                 messages: [ChatItem(role: "user", text: text, tsMs: now)])
+                                 messages: [ChatItem(role: "user", text: text, tsMs: now)], model: model ?? "")
             w.conversations.insert(c, at: 0)
             w.emit("assistant.updated", node: "vps", ["conversation_id": .string(c.id), "status": "thinking"])
             return c
@@ -690,7 +700,8 @@ public final class MockBackend: OrbitBackend {
                 : "The best match is **\(d.title)** from \(d.correspondent) (\(d.created)): \(d.snippet)."
             return (docs, body)
         }
-        let model = needsWork ? "qwen/qwen3.8-27b" : "google/gemma-4-26b-a4b"
+        let forced = mutate { w in w.conversations.first { $0.id == id }?.model ?? "" }
+        let model = !forced.isEmpty ? forced : needsWork ? "qwen/qwen3.8-27b" : "google/gemma-4-26b-a4b"
         var t = 0.2
         later(t) { w in progress(&w, AssistantProgress(conversationID: id, stage: "starting", label: "Understanding your request", tier: .quick)) }
         t += 0.6
@@ -708,7 +719,7 @@ public final class MockBackend: OrbitBackend {
             for step in 0...8 {
                 later(t + Double(step) * 0.3) { w in
                     if step == 8, let i = w.models.firstIndex(where: { $0.tier == .work }) { w.models[i].loaded = true }
-                    progress(&w, AssistantProgress(conversationID: id, stage: "loading", label: "Loading qwen3.8-27b", model: model,
+                    progress(&w, AssistantProgress(conversationID: id, stage: "loading", label: "Loading \(shortModelName(model))", model: model,
                                                    tier: .work, progress: Double(step) / 8))
                 }
             }
@@ -737,7 +748,7 @@ public final class MockBackend: OrbitBackend {
             w.liveText[id] = nil
             update(&w) { c in
                 c.messages.append(ChatItem(role: "assistant", text: body, links: docs.map { SourceLink(title: $0.title, url: $0.url) },
-                                           tier: tier))
+                                           tier: tier, model: model))
                 c.status = "done"
             }
         }

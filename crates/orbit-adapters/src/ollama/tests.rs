@@ -112,6 +112,7 @@ fn chat_body_shape() {
         json_schema: Some(json!({"type": "object", "properties": {"price": {"type": "number"}}})),
         images: vec!["data:image/png;base64,AAAA".into()],
         stream_id: None,
+        model: None,
     };
     let b = build_chat_body(&req, "qwen3:8b", KeepAlive::Secs(600), 32768, &["AAAA".into()]).unwrap();
     assert_eq!(b["model"], "qwen3:8b");

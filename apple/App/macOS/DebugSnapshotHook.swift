@@ -24,6 +24,7 @@ enum DebugSnapshotHook {
             }
             if let s = env["ORBIT_SNAPSHOT_SCREEN"], let screen = Screen(rawValue: s) { model.screen = screen }
             if let n = env["ORBIT_SNAPSHOT_SELECT"] { model.selection = model.node(n) != nil ? .node(n) : .service(n) }
+            if let m = env["ORBIT_SNAPSHOT_MODEL"] { model.newChatModel = m }
             if let q = env["ORBIT_SNAPSHOT_ASK"] { model.ask(q) }
             // Apps: ORBIT_SNAPSHOT_APP=llm selects an app, ORBIT_SNAPSHOT_RUN=mail starts a (mock)
             // install on the anchor, ORBIT_SNAPSHOT_INSTALL=mail opens the install sheet

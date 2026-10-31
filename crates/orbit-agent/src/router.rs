@@ -277,9 +277,12 @@ impl Core {
     }
 
     async fn route_llm(&self, ctx: &IntentCtx, input: Value) -> Result<Value> {
+        // A forced model runs wherever Local AI runs, whatever its tiers' state.
+        let forced = input.get("model").and_then(|m| m.as_str()).is_some_and(|m| !m.trim().is_empty());
         let tier: Option<Tier> = input
             .get("tier")
-            .and_then(|t| serde_json::from_value(t.clone()).ok());
+            .and_then(|t| serde_json::from_value(t.clone()).ok())
+            .filter(|_| !forced);
         let mut picked = self.pick_llm_node(tier).await;
         if picked.is_none() {
             crate::mesh::refresh_all_intents(self).await;

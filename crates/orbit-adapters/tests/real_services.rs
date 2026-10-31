@@ -97,7 +97,7 @@ async fn lmstudio_streamed_chat() {
             let line = format!("{:>6.2}s {:<8} text={:?} reasoning_tail={:?}", start.elapsed().as_secs_f32(), p.stage,
                 p.text.chars().rev().take(40).collect::<String>().chars().rev().collect::<String>(),
                 p.reasoning.chars().rev().take(30).collect::<String>().chars().rev().collect::<String>());
-            if p.stage != last || p.text.len() % 5 == 0 {
+            if p.stage != last || p.text.len().is_multiple_of(5) {
                 println!("{line}");
             }
             last = p.stage;

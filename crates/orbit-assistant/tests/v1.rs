@@ -38,7 +38,7 @@ async fn web_watch_compile_arm_run_notify() {
 
     h.inv.llm_json(route("standing_task", &["web.fetch"], &[], 0, false));
     h.inv.llm_json(web_watch_task_json());
-    let conv = h.rt.assistant().ask(&user(), &format!("Check this page every hour and tell me when it says the item is back in stock {SHOP}"), None).await.unwrap();
+    let conv = h.rt.assistant().ask(&user(), &format!("Check this page every hour and tell me when it says the item is back in stock {SHOP}"), None, None).await.unwrap();
     assert_eq!(conv.status, "thinking");
     let conv = h.wait_status(&conv.id, &["done", "error"]).await;
     assert_eq!(conv.status, "done");
@@ -148,7 +148,7 @@ async fn document_lookup_answers_with_source_link() {
         "links": [{"title": "Mietvertrag Hauptstr. 5", "url": "http://paperless/documents/11/"}, {"title": "made up", "url": "http://evil.example/"}],
         "found": true
     }));
-    let conv = h.rt.assistant().ask(&user(), "Find my rental contract and tell me the notice period", None).await.unwrap();
+    let conv = h.rt.assistant().ask(&user(), "Find my rental contract and tell me the notice period", None, None).await.unwrap();
     let conv = h.wait_status(&conv.id, &["done", "error"]).await;
     assert_eq!(conv.status, "done", "{:#?}", conv.messages);
 
@@ -215,7 +215,7 @@ async fn event_watch_via_running_scheduler() {
     // First compile uses an unknown event name → repaired on the second attempt.
     h.inv.llm_json(tax_task_json("paperless.doc_added"));
     h.inv.llm_json(tax_task_json("paperless.document_added"));
-    let conv = h.rt.assistant().ask(&user(), "Tell me when the tax office letter arrives in paperless", None).await.unwrap();
+    let conv = h.rt.assistant().ask(&user(), "Tell me when the tax office letter arrives in paperless", None, None).await.unwrap();
     let conv = h.wait_status(&conv.id, &["done", "error"]).await;
     let draft = conv.draft_task.expect("draft");
     assert_eq!(draft.trigger, Trigger::Event { name: "paperless.document_added".into(), filter: None });
@@ -303,7 +303,7 @@ async fn conversation_shows_waiting_model_then_completes() {
     let h = harness();
     h.inv.set_offline(true);
     let mut rx = h.events.subscribe();
-    let conv = h.rt.assistant().ask(&user(), "What does OCR stand for?", None).await.unwrap();
+    let conv = h.rt.assistant().ask(&user(), "What does OCR stand for?", None, None).await.unwrap();
     // Observe waiting_model.
     let mut saw_waiting = false;
     for _ in 0..100 {
@@ -326,7 +326,7 @@ async fn conversation_shows_waiting_model_then_completes() {
 
     // Follow-up in the same conversation carries the history.
     h.inv.llm_json(json!({"kind": "answer_directly", "intents": [], "answer": "It is used by Paperless.", "reason": "general"}));
-    h.rt.assistant().ask(&user(), "Where is it used?", Some(&conv.id)).await.unwrap();
+    h.rt.assistant().ask(&user(), "Where is it used?", Some(&conv.id), None).await.unwrap();
     let conv = h.wait_status(&conv.id, &["done"]).await;
     assert_eq!(conv.messages.len(), 4);
     let reqs = h.inv.llm_requests.lock().unwrap().clone();
@@ -339,7 +339,7 @@ async fn invalid_json_gets_one_repair_retry() {
     let h = harness();
     h.inv.llm_text("Sure! Here's the answer: kind=answer_directly");
     h.inv.llm_text("```json\n{\"kind\":\"answer_directly\",\"intents\":[],\"answer\":\"Hi!\",\"reason\":\"greeting\"}\n```");
-    let conv = h.rt.assistant().ask(&user(), "hello", None).await.unwrap();
+    let conv = h.rt.assistant().ask(&user(), "hello", None, None).await.unwrap();
     let conv = h.wait_status(&conv.id, &["done", "error"]).await;
     assert_eq!(conv.messages.last().unwrap().text, "Hi!");
     let reqs = h.inv.llm_requests.lock().unwrap().clone();
@@ -349,7 +349,7 @@ async fn invalid_json_gets_one_repair_retry() {
     // Two invalid replies → error status with a message, not a hang.
     h.inv.llm_text("nope");
     h.inv.llm_text("still nope");
-    let conv = h.rt.assistant().ask(&user(), "hello again", None).await.unwrap();
+    let conv = h.rt.assistant().ask(&user(), "hello again", None, None).await.unwrap();
     let conv = h.wait_status(&conv.id, &["done", "error"]).await;
     assert_eq!(conv.status, "error");
 }

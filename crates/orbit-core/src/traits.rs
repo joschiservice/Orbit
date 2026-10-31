@@ -219,6 +219,22 @@ pub struct ChatRequest {
     /// ([`LlmProgress`]) carrying this id while it works.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_id: Option<String>,
+    /// Use this model instead of the tier's (the user forced one). It loads on demand
+    /// and unloads after the work tier's idle time unless it is the quick tier's model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// One chat model a node can run (`llm.models`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LlmModel {
+    pub id: String,
+    pub title: String,
+    pub loaded: bool,
+    pub size_bytes: u64,
+    /// Accepts images.
+    pub vision: bool,
 }
 
 /// Event emitted while a streamed `llm.chat` runs.

@@ -32,7 +32,7 @@ async fn write_in_conversation_waits_for_approval_and_runs_once() {
     let mut rx = h.events.subscribe();
     h.inv.llm_json(route("one_off", &["orbit.service.restart"], &[], 1, true));
     h.inv.llm_json(json!({"action": "call", "intent": "orbit.service.restart", "input": {"service": "paperless"}, "why": "Restart paperless as asked"}));
-    let conv = h.rt.assistant().ask(&user(), "Restart paperless", None).await.unwrap();
+    let conv = h.rt.assistant().ask(&user(), "Restart paperless", None, None).await.unwrap();
     let conv = h.wait_status(&conv.id, &["waiting_approval", "done", "error"]).await;
     assert_eq!(conv.status, "waiting_approval");
     assert_eq!(conv.pending_approvals.len(), 1);
@@ -109,7 +109,7 @@ async fn denied_write_is_reported_to_the_model() {
     let restarts = counter(&h, "orbit.service.restart");
     h.inv.llm_json(route("one_off", &["orbit.service.restart"], &[], 1, true));
     h.inv.llm_json(json!({"action": "call", "intent": "orbit.service.restart", "input": {"service": "paperless"}, "why": "Restart"}));
-    let conv = h.rt.assistant().ask(&user(), "Restart paperless", None).await.unwrap();
+    let conv = h.rt.assistant().ask(&user(), "Restart paperless", None, None).await.unwrap();
     let conv = h.wait_status(&conv.id, &["waiting_approval"]).await;
     h.inv.llm_json(json!({"action": "final", "answer": "Okay, I did not restart it."}));
     h.rt.approvals().decide(&conv.pending_approvals[0], false, false).await.unwrap();

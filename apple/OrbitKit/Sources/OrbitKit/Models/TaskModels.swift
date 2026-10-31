@@ -361,16 +361,18 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
     public var messages: [ChatItem] = []
     public var draftTask: TaskSpec?
     public var pendingApprovals: [String] = []
+    /// Model picked for this conversation; empty = Auto.
+    public var model: String = ""
 
     enum CodingKeys: String, CodingKey {
         case id, createdMs = "created_ms", updatedMs = "updated_ms", status, messages, draftTask = "draft_task"
-        case pendingApprovals = "pending_approvals"
+        case pendingApprovals = "pending_approvals", model
     }
 
     public init(id: String, createdMs: Int64 = Clock.nowMs, updatedMs: Int64 = Clock.nowMs, status: String = "thinking",
-                messages: [ChatItem] = [], draftTask: TaskSpec? = nil, pendingApprovals: [String] = []) {
+                messages: [ChatItem] = [], draftTask: TaskSpec? = nil, pendingApprovals: [String] = [], model: String = "") {
         self.id = id; self.createdMs = createdMs; self.updatedMs = updatedMs; self.status = status
-        self.messages = messages; self.draftTask = draftTask; self.pendingApprovals = pendingApprovals
+        self.messages = messages; self.draftTask = draftTask; self.pendingApprovals = pendingApprovals; self.model = model
     }
 
     public init(from decoder: Decoder) throws {
@@ -378,11 +380,54 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
         id = c.lenient(.id, ""); createdMs = c.lenient(.createdMs, 0); updatedMs = c.lenient(.updatedMs, 0)
         status = c.lenient(.status, "thinking"); messages = c.lenient(.messages, [])
         draftTask = c.optional(.draftTask); pendingApprovals = c.lenient(.pendingApprovals, [])
+        model = c.lenient(.model, "")
     }
 
     public var isBusy: Bool { status == "thinking" || status == "waiting_model" }
     public var title: String { messages.first { $0.role == "user" }?.text ?? "New conversation" }
 }
+
+/// `assistant.models`: what Auto uses and the chat models Local AI can run.
+public struct AssistantModels: Codable, Sendable, Hashable {
+    public struct Auto: Codable, Sendable, Hashable {
+        public var quick: String = ""
+        public var work: String = ""
+        public init(quick: String = "", work: String = "") { self.quick = quick; self.work = work }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            quick = c.lenient(.quick, ""); work = c.lenient(.work, "")
+        }
+    }
+    public struct Model: Codable, Sendable, Hashable, Identifiable {
+        public var id: String = ""
+        public var title: String = ""
+        public var loaded = false
+        public var sizeBytes: UInt64 = 0
+        public var vision = false
+        enum CodingKeys: String, CodingKey { case id, title, loaded, sizeBytes = "size_bytes", vision }
+        public init(id: String, title: String = "", loaded: Bool = false, sizeBytes: UInt64 = 0, vision: Bool = false) {
+            self.id = id; self.title = title.isEmpty ? id : title; self.loaded = loaded; self.sizeBytes = sizeBytes; self.vision = vision
+        }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = c.lenient(.id, ""); title = c.lenient(.title, ""); loaded = c.lenient(.loaded, false)
+            sizeBytes = c.lenient(.sizeBytes, 0); vision = c.lenient(.vision, false)
+        }
+    }
+    public var auto = Auto()
+    public var models: [Model] = []
+    /// Why the list is empty (Local AI unreachable).
+    public var error: String?
+
+    public init(auto: Auto = Auto(), models: [Model] = [], error: String? = nil) { self.auto = auto; self.models = models; self.error = error }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        auto = c.lenient(.auto, Auto()); models = c.lenient(.models, []); error = c.optional(.error)
+    }
+}
+
+/// `org/model-name` → `model-name`.
+public func shortModelName(_ id: String) -> String { id.split(separator: "/").last.map(String.init) ?? id }
 
 /// Payload of the `assistant.progress` event: what the running turn is doing right now.
 /// Not stored; the next `assistant.updated` with a finished status supersedes it.
@@ -432,20 +477,22 @@ public struct ChatItem: Codable, Sendable, Hashable {
     public var output: JSONValue = .null
     public var links: [SourceLink] = []
     public var tier: Tier?
+    /// Model that wrote an assistant answer.
+    public var model: String = ""
 
-    enum CodingKeys: String, CodingKey { case role, text, tsMs = "ts_ms", intent, input, output, links, tier }
+    enum CodingKeys: String, CodingKey { case role, text, tsMs = "ts_ms", intent, input, output, links, tier, model }
 
     public init(role: String, text: String, tsMs: Int64 = Clock.nowMs, intent: String = "", input: JSONValue = .null,
-                output: JSONValue = .null, links: [SourceLink] = [], tier: Tier? = nil) {
+                output: JSONValue = .null, links: [SourceLink] = [], tier: Tier? = nil, model: String = "") {
         self.role = role; self.text = text; self.tsMs = tsMs; self.intent = intent; self.input = input
-        self.output = output; self.links = links; self.tier = tier
+        self.output = output; self.links = links; self.tier = tier; self.model = model
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         role = c.lenient(.role, ""); text = c.lenient(.text, ""); tsMs = c.lenient(.tsMs, 0)
         intent = c.lenient(.intent, ""); input = c.lenient(.input, .null); output = c.lenient(.output, .null)
-        links = c.lenient(.links, []); tier = c.optional(.tier)
+        links = c.lenient(.links, []); tier = c.optional(.tier); model = c.lenient(.model, "")
     }
 }
 

@@ -73,6 +73,7 @@ fn chat_body_shape() {
         json_schema: Some(json!({"title": "Price check", "type": "object", "properties": {"price": {"type": "number"}}})),
         images: vec!["data:image/png;base64,AAAA".into()],
         stream_id: None,
+        model: None,
     };
     let b = build_chat_body(&req, "qwen/qwen-work", Some(600)).unwrap();
     assert_eq!(b["model"], "qwen/qwen-work");
@@ -344,4 +345,32 @@ async fn streamed_chat_emits_progress() {
         }
     }
     assert_eq!(stages, ["reading", "thinking", "writing"]);
+}
+
+#[tokio::test]
+async fn forced_model_overrides_the_tier() {
+    let server = MockServer::start().await;
+    mount_models(&server, true).await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(completion("ok")))
+        .mount(&server)
+        .await;
+    let a = build(&server.uri(), json!({}));
+    let ask = |model: &str| json!({"tier": "quick", "model": model, "messages": [{"role": "user", "content": "hi"}]});
+    // Another downloaded model: used instead of the quick tier's, unloaded after idle.
+    a.invoke(&IntentCtx::system(), "llm.chat", ask("qwen/qwen-work")).await.unwrap();
+    // The quick tier's own model stays resident (no TTL).
+    a.invoke(&IntentCtx::system(), "llm.chat", ask("google/gemma-quick")).await.unwrap();
+    let bodies = chat_bodies(&server.received_requests().await.unwrap());
+    assert_eq!((bodies[0]["model"].as_str(), bodies[0]["ttl"].as_u64()), (Some("qwen/qwen-work"), Some(600)));
+    assert_eq!((bodies[1]["model"].as_str(), bodies[1].get("ttl")), (Some("gemma-quick"), None));
+    // A forced model that isn't downloaded fails right away (no waiting for it).
+    let e = a.invoke(&IntentCtx::system(), "llm.chat", ask("nope/missing")).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidInput);
+
+    let listed = a.invoke(&IntentCtx::system(), "llm.models", json!({})).await.unwrap();
+    let ids: Vec<&str> = listed["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["gemma-quick", "qwen/qwen-work"]);
+    assert_eq!(listed["models"][0]["vision"], true);
 }

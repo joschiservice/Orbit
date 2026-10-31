@@ -232,17 +232,27 @@ impl OllamaAdapter {
     pub async fn chat(&self, req: ChatRequest) -> Result<ChatResponse> {
         validate_chat(&req)?;
         let tier = req.tier.unwrap_or(Tier::Quick);
-        let configured = self.tier_model(tier);
+        let (configured, forced) = common::chat_model(&req, || self.tier_model(tier));
         if configured.trim().is_empty() {
             return Err(OrbitError::unavailable(format!("llm.chat: no model configured for tier {tier:?}")));
         }
         let models = self.models().await.map_err(|e| {
             if e.code == ErrorCode::Unavailable { e } else { OrbitError::unavailable(format!("llm.chat: {}", e.message)) }
         })?;
-        let info = find_model(&models, &configured).cloned().ok_or_else(|| {
-            OrbitError::unavailable(format!("llm.chat: model {configured} ({tier:?} tier) is not downloaded in Ollama"))
-        })?;
-        let (keep_alive, num_ctx) = self.tier_params(tier);
+        let info = match find_model(&models, &configured) {
+            Some(m) => m.clone(),
+            None if forced => return Err(OrbitError::invalid(format!("model {configured} is not downloaded in Ollama"))),
+            None => {
+                return Err(OrbitError::unavailable(format!("llm.chat: model {configured} ({tier:?} tier) is not downloaded in Ollama")))
+            }
+        };
+        // A forced model other than the quick tier's is kept like the work tier.
+        let param_tier = match forced {
+            true if find_model(&models, &self.tier_model(Tier::Quick)).is_some_and(|q| q.id == info.id) => Tier::Quick,
+            true => Tier::Work,
+            false => tier,
+        };
+        let (keep_alive, num_ctx) = self.tier_params(param_tier);
         let images = self.images_base64(&req.images).await?;
         let body = build_chat_body(&req, &info.id, keep_alive, num_ctx, &images)?;
         let start = Instant::now();
@@ -436,6 +446,7 @@ impl OllamaAdapter {
                         "max_tokens": {"type": ["integer", "null"], "minimum": 1},
                         "json_schema": {"type": ["object", "null"], "description": "JSON Schema for structured output"},
                         "images": {"type": "array", "items": {"type": "string", "pattern": "^(data:image/|https?://)"}, "description": "Image data URLs attached to the last user message"},
+                        "model": {"type": ["string", "null"], "description": "Use this model instead of the tier's"},
                     },
                     "required": ["messages"],
                 }),
@@ -455,6 +466,7 @@ impl OllamaAdapter {
                 n,
                 true,
             ),
+            common::llm_models_def(a, n),
             intent(
                 "llm.status",
                 "LLM tier status",
@@ -679,6 +691,22 @@ impl Adapter for OllamaAdapter {
             "llm.status" => {
                 let models = self.models().await.ok();
                 Ok(self.tier_status(models.as_deref()))
+            }
+            "llm.models" => {
+                let models: Vec<orbit_core::LlmModel> = self
+                    .models()
+                    .await?
+                    .into_iter()
+                    .filter(|m| m.kind != "embeddings")
+                    .map(|m| orbit_core::LlmModel {
+                        title: m.id.clone(),
+                        vision: m.kind == "vlm",
+                        loaded: m.loaded,
+                        size_bytes: m.size_bytes,
+                        id: m.id,
+                    })
+                    .collect();
+                Ok(json!({"models": models}))
             }
             _ => Err(OrbitError::not_found(format!("ollama: unknown intent {intent}"))),
         }

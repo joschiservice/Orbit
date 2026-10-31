@@ -30,6 +30,17 @@ pub struct JsonReply<T> {
     pub value: T,
     pub tier: Tier,
     pub raw: String,
+    /// Model that answered (as reported by the adapter).
+    pub model: String,
+}
+
+/// Optional extras of a model call.
+#[derive(Debug, Clone, Default)]
+pub struct Stream {
+    /// Emit `llm.progress` under this id.
+    pub stream_id: Option<String>,
+    /// Use this model instead of the tier's.
+    pub model: Option<String>,
 }
 
 impl Llm {
@@ -37,18 +48,19 @@ impl Llm {
 
     /// Plain chat. `Unavailable` means the tier has no online model (retry later).
     pub async fn chat(&self, tier: Tier, messages: Vec<ChatMessage>, json_schema: Option<serde_json::Value>, max_tokens: Option<u32>) -> Result<ChatResponse> {
-        self.chat_streamed(tier, messages, json_schema, max_tokens, None).await
+        self.chat_streamed(tier, messages, json_schema, max_tokens, Stream::default()).await
     }
 
-    /// [`Llm::chat`]; with a `stream_id` the serving adapter emits `llm.progress` events.
+    /// [`Llm::chat`] with streaming and/or a forced model.
     pub async fn chat_streamed(
         &self,
         tier: Tier,
         messages: Vec<ChatMessage>,
         json_schema: Option<serde_json::Value>,
         max_tokens: Option<u32>,
-        stream_id: Option<String>,
+        stream: Stream,
     ) -> Result<ChatResponse> {
+        let Stream { stream_id, model } = stream;
         let req = ChatRequest {
             tier: Some(tier),
             messages,
@@ -57,6 +69,7 @@ impl Llm {
             json_schema,
             images: vec![],
             stream_id,
+            model,
         };
         let out = self.invoker.get()?.invoke(IntentCtx::system(), "llm.chat", serde_json::to_value(&req)?).await?;
         serde_json::from_value(out).map_err(|e| OrbitError::internal(format!("bad llm.chat response: {e}")))
@@ -72,22 +85,22 @@ impl Llm {
 
     /// Structured output over a full transcript. One repair retry on invalid JSON.
     pub async fn chat_json_messages<T: DeserializeOwned>(&self, tier: Tier, messages: Vec<ChatMessage>, schema: &serde_json::Value) -> Result<JsonReply<T>> {
-        self.chat_json_streamed(tier, messages, schema, None).await
+        self.chat_json_streamed(tier, messages, schema, Stream::default()).await
     }
 
-    /// [`Llm::chat_json_messages`], streamed under `stream_id` when given.
+    /// [`Llm::chat_json_messages`] with streaming and/or a forced model.
     pub async fn chat_json_streamed<T: DeserializeOwned>(
         &self,
         tier: Tier,
         mut messages: Vec<ChatMessage>,
         schema: &serde_json::Value,
-        stream_id: Option<String>,
+        stream: Stream,
     ) -> Result<JsonReply<T>> {
         let mut last_err = String::new();
         for attempt in 0..2 {
-            let resp = self.chat_streamed(tier, messages.clone(), Some(schema.clone()), Some(4096), stream_id.clone()).await?;
+            let resp = self.chat_streamed(tier, messages.clone(), Some(schema.clone()), Some(4096), stream.clone()).await?;
             match parse_structured::<T>(&resp.content, schema) {
-                Ok(value) => return Ok(JsonReply { value, tier, raw: resp.content }),
+                Ok(value) => return Ok(JsonReply { value, tier, raw: resp.content, model: resp.model }),
                 Err(err) => {
                     tracing::debug!(attempt, %err, "invalid structured reply");
                     last_err = err.clone();

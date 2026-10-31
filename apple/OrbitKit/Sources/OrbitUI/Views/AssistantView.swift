@@ -235,7 +235,7 @@ struct ConversationView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
-            Composer(text: $text, speech: speech, busy: conversation?.isBusy == true, focused: $focused,
+            Composer(conversationID: conversationID, text: $text, speech: speech, busy: conversation?.isBusy == true, focused: $focused,
                      onSend: { send(text) }, onStop: { if let id = conversationID { model.stop(conversation: id) } })
         }
         #if os(macOS)
@@ -245,6 +245,7 @@ struct ConversationView: View {
         #endif
         .task(id: conversationID) {
             focused = true
+            Task { await model.refreshAssistantModels() }
             if let id = conversationID {
                 await model.refreshConversation(id)
                 if conversation?.isBusy == true { model.poll(id) }

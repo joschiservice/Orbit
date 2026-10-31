@@ -92,15 +92,18 @@ public final class OrbitAPI: Sendable {
 
     // MARK: assistant
 
-    public func ask(_ text: String, conversationID: String? = nil) async throws -> Conversation {
+    /// `model`: "" = Auto, an id forces that model, nil keeps the conversation's choice.
+    public func ask(_ text: String, conversationID: String? = nil, model: String? = nil) async throws -> Conversation {
         var p: [String: JSONValue] = ["text": .string(text)]
         if let conversationID { p["conversation_id"] = .string(conversationID) }
+        if let model { p["model"] = .string(model) }
         return try await call("assistant.ask", .object(p))
     }
     public func conversation(_ id: String) async throws -> Conversation { try await call("assistant.get", ["id": .string(id)]) }
     public func conversations(limit: Int = 50) async throws -> [Conversation] {
         try await call("assistant.list", ["limit": .number(Double(limit))])
     }
+    public func assistantModels() async throws -> AssistantModels { try await call("assistant.models") }
     /// Stop the running turn; what was streamed of the answer is kept.
     @discardableResult
     public func cancelConversation(_ id: String) async throws -> Conversation { try await call("assistant.cancel", ["id": .string(id)]) }

@@ -67,6 +67,14 @@ public final class AppModel {
     public var conversations: [Conversation] = []
     /// What each running turn is doing right now (`assistant.progress`), by conversation id.
     public var liveTurns: [String: AssistantProgress] = [:]
+    /// Models for the assistant's picker (`assistant.models`).
+    public var assistantModels: AssistantModels?
+    /// Model for new chats ("" = Auto); remembered across launches.
+    public var newChatModel: String = AppGroup.defaults.string(forKey: "assistantModel") ?? "" {
+        didSet { AppGroup.defaults.set(newChatModel, forKey: "assistantModel") }
+    }
+    /// A model picked in an existing chat, sent with its next question.
+    private var pendingModel: [String: String] = [:]
     public var conflicts: [Conflict] = []
     public var config = OrbitConfig()
     public var modelsStatus: ModelsStatus?
@@ -364,12 +372,29 @@ public final class AppModel {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         screen = .assistant
+        let id = continueActive ? activeConversationID : nil
+        let model = id.map { pendingModel[$0] } ?? newChatModel
         perform {
-            let conv = try await self.api.ask(trimmed, conversationID: continueActive ? self.activeConversationID : nil)
+            let conv = try await self.api.ask(trimmed, conversationID: id, model: model)
+            if let id { self.pendingModel[id] = nil }
             self.mergeConversations([conv])
             self.activeConversationID = conv.id
             self.poll(conv.id)
         }
+    }
+
+    /// The model a chat uses ("" = Auto); `nil` id = a new chat.
+    public func chatModel(for id: String?) -> String {
+        guard let id else { return newChatModel }
+        return pendingModel[id] ?? conversation(id)?.model ?? ""
+    }
+
+    public func setChatModel(_ model: String, for id: String?) {
+        if let id { pendingModel[id] = model } else { newChatModel = model }
+    }
+
+    public func refreshAssistantModels() async {
+        if let m = try? await api.assistantModels() { assistantModels = m }
     }
 
     /// Stop the running turn of a conversation (keeps what was written so far).

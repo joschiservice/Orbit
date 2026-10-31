@@ -168,6 +168,7 @@ pub(crate) fn to_chat_request(body: &Value, work_model: &str) -> Result<ChatRequ
         json_schema,
         images,
         stream_id: None,
+        model: None,
     })
 }
 

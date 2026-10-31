@@ -133,6 +133,8 @@ pub fn catalog() -> Vec<IntentDef> {
     restart.title = "Restart service".into();
     let mut llm = def("llm.chat", Permission::Read, "internal", json!({}));
     llm.internal = true;
+    let mut llm_models = def("llm.models", Permission::Read, "internal", json!({}));
+    llm_models.internal = true;
     vec![
         def("web.fetch", Permission::Read, "Fetch a web page", obj(json!({"url": {"type": "string"}, "selector": {"type": "string"}}), &["url"])),
         def("paperless.search", Permission::Read, "Search documents", obj(json!({"query": {"type": "string"}, "limit": {"type": "integer"}}), &["query"])),
@@ -142,6 +144,7 @@ pub fn catalog() -> Vec<IntentDef> {
         restart,
         def("orbit.notify", Permission::Read, "Send a push notification", json!({})),
         llm,
+        llm_models,
     ]
 }
 

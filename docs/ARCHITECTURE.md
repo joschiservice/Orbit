@@ -90,7 +90,8 @@ node with `anchor = true` in config.
 | `enroll.join` | `{token, name, kind, addrs, os}` → `{owner_key, device_id}` (allowed for unenrolled peers) |
 | `enroll.revoke` | `{device_id}` → `{}` (owner node only) |
 | `push.register` | `{token, env}` → `{}` (stores token on the calling client device in config) |
-| `assistant.ask` *(anchor)* | `{text, conversation_id?}` → `Conversation` (returns immediately, status `thinking`) |
+| `assistant.ask` *(anchor)* | `{text, conversation_id?, model?}` → `Conversation` (returns immediately, status `thinking`). `model`: `""` = Auto (quick/work tiers), a model id forces it for this and later turns (stored as `Conversation.model`), absent keeps the conversation's choice |
+| `assistant.models` *(anchor)* | `{}` → `{auto: {quick, work}, models: [LlmModel], error}`: what Auto uses and the chat models Local AI can run (`llm.models`) |
 | `assistant.get` *(anchor)* | `{id}` → `Conversation` |
 | `assistant.list` *(anchor)* | `{limit}` → `[Conversation]` |
 | `assistant.cancel` *(anchor)* | `{id}` → `Conversation`: stops the running turn; what was streamed of the answer is kept, followed by a `note` item "Stopped" |
@@ -170,7 +171,11 @@ Adapters:
 * event `paperless.document_added {id,title,url,created,correspondent,tags,content_excerpt}`
 * `lmstudio.status`, `lmstudio.list_models` (read), `lmstudio.load_model|unload_model {model}` (write)
 * `llm.chat` (internal, read): `ChatRequest` → `ChatResponse` (with `stream_id`, LM Studio
-  streams and emits `llm.progress`); `llm.status` (internal) → `{quick:{available,model,loaded}, work:{...}}`
+  streams and emits `llm.progress`; with `model`, that model is used instead of the tier's:
+  it loads on demand and unloads after `work_idle_unload_secs` unless it is the quick
+  tier's model, a forced model that isn't downloaded fails with `invalid_input`, and the
+  router sends it to any node serving `llm.chat`); `llm.models` (internal) → `{models:
+  [{id, title, loaded, size_bytes, vision}]}` (no embedding models); `llm.status` (internal) → `{quick:{available,model,loaded}, work:{...}}`
 * `web.fetch {url, selector?}` → `{url,status,title,text,region_text,hash,fetched_ms,cached}` (read; ≤1 fetch per URL / 15 min, robots.txt respected; serves cache inside the window)
 
 * `mail.search`, `mail.get`, `mail.thread`, `mail.accounts` (read), `mail.sync`, `mail.to_paperless` (write), event `mail.received` (see "Mail")

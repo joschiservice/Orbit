@@ -217,7 +217,9 @@ struct AssistantMessageView: View {
             .buttonStyle(.borderless)
             .help("Copy")
             .accessibilityLabel("Copy answer")
-            if let t = item.tier {
+            if !item.model.isEmpty {
+                Label(shortModelName(item.model), systemImage: "cpu")
+            } else if let t = item.tier {
                 Label(t == .quick ? "Quick model" : "Work model", systemImage: t == .quick ? "hare" : "tortoise")
             }
             if item.tsMs > 0 { Text(Fmt.relative(item.tsMs)) }
@@ -411,6 +413,7 @@ struct LiveTurnView: View {
 // MARK: - Composer
 
 struct Composer: View {
+    let conversationID: String?
     @Binding var text: String
     let speech: SpeechInput
     let busy: Bool
@@ -435,6 +438,7 @@ struct Composer: View {
                     .onSubmit { if canSend { onSend() } }
                     .padding(.vertical, 7)
                     .padding(.leading, 6)
+                ModelPicker(conversationID: conversationID)
                 pushToTalk
                 if busy {
                     Button(action: onStop) {
@@ -486,6 +490,76 @@ struct Composer: View {
             .accessibilityLabel(speech.isRecording ? "Stop dictation" : "Dictate")
             .accessibilityHint("On-device speech recognition")
             .accessibilityAddTraits(.isButton)
+    }
+}
+
+// MARK: - Model picker
+
+/// Auto (quick and work tiers) or one of the chat models Local AI has downloaded.
+/// Applies to the chat's next question and stays with the chat.
+struct ModelPicker: View {
+    @Environment(AppModel.self) private var model
+    let conversationID: String?
+
+    private var selected: String { model.chatModel(for: conversationID) }
+
+    var body: some View {
+        let info = model.assistantModels
+        Menu {
+            Button { model.setChatModel("", for: conversationID) } label: {
+                choice("Auto", detail: autoDetail(info), on: selected.isEmpty)
+            }
+            Section("Downloaded models") {
+                ForEach(info?.models ?? []) { m in
+                    Button { model.setChatModel(m.id, for: conversationID) } label: {
+                        choice(m.title == m.id ? shortModelName(m.id) : m.title, detail: detail(m, auto: info?.auto), on: selected == m.id)
+                    }
+                }
+                if let err = info?.error {
+                    Text(err)
+                } else if info == nil {
+                    Text("Loading…")
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: selected.isEmpty ? "sparkles" : "cpu")
+                Text(selected.isEmpty ? "Auto" : shortModelName(selected)).lineLimit(1)
+            }
+            .font(.callout)
+            .foregroundStyle(selected.isEmpty ? Color.secondary : OrbitTheme.accent)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .menuIndicator(.visible)
+        .fixedSize()
+        .frame(height: 30)
+        .help("Model for this chat")
+        .accessibilityLabel("Model: \(selected.isEmpty ? "Auto" : selected)")
+        .task { if model.assistantModels == nil { await model.refreshAssistantModels() } }
+    }
+
+    @ViewBuilder
+    private func choice(_ title: String, detail: String, on: Bool) -> some View {
+        if on { Image(systemName: "checkmark") }
+        Text(title)
+        if !detail.isEmpty { Text(detail) }
+    }
+
+    private func autoDetail(_ info: AssistantModels?) -> String {
+        guard let a = info?.auto, !a.quick.isEmpty else { return "Quick model, work model for harder questions" }
+        if a.work.isEmpty || a.work == a.quick { return shortModelName(a.quick) }
+        return "\(shortModelName(a.quick)), \(shortModelName(a.work)) for harder questions"
+    }
+
+    private func detail(_ m: AssistantModels.Model, auto: AssistantModels.Auto?) -> String {
+        var parts: [String] = []
+        if m.title != m.id { parts.append(m.id) }
+        if m.id == auto?.quick { parts.append("quick model") } else if m.id == auto?.work { parts.append("work model") }
+        if m.loaded { parts.append("loaded") }
+        if m.sizeBytes > 0 { parts.append(ByteCountFormatter.string(fromByteCount: Int64(m.sizeBytes), countStyle: .file)) }
+        if m.vision { parts.append("sees images") }
+        return parts.joined(separator: " · ")
     }
 }
 

@@ -3,7 +3,7 @@
 
 use crate::clock::Clock;
 use crate::db::Db;
-use crate::llm::{is_unavailable, InvokerCell, JsonReply, Llm};
+use crate::llm::{is_unavailable, InvokerCell, JsonReply, Llm, Stream};
 use crate::prompts;
 use crate::scheduler::parse_cron;
 use orbit_core::{
@@ -202,7 +202,9 @@ impl Assistant {
 
     /// Start (or continue) a conversation. Returns immediately with status `thinking`;
     /// the work runs in the background and emits `assistant.updated` on every change.
-    pub async fn ask(self: &Arc<Self>, device: &DeviceId, text: &str, conversation_id: Option<&str>) -> Result<Conversation> {
+    /// `model`: `Some("")` switches the conversation to Auto, `Some(id)` forces a model for
+    /// this and later turns, `None` keeps the conversation's choice.
+    pub async fn ask(self: &Arc<Self>, device: &DeviceId, text: &str, conversation_id: Option<&str>, model: Option<&str>) -> Result<Conversation> {
         let text = text.trim();
         if text.is_empty() {
             return Err(OrbitError::invalid("empty request"));
@@ -224,6 +226,9 @@ impl Assistant {
                 device.0.clone(),
             ),
         };
+        if let Some(m) = model {
+            conv.model = m.trim().to_string();
+        }
         conv.messages.push(ChatItem { role: "user".into(), text: text.into(), ts_ms: now, ..Default::default() });
         self.cancelled.lock().unwrap().remove(&conv.id);
         conv.status = "thinking".into();
@@ -467,6 +472,7 @@ impl Assistant {
     async fn ask_model<T: DeserializeOwned>(
         &self,
         conv: &str,
+        model: &str,
         purpose: Purpose,
         tier: Tier,
         messages: Vec<ChatMessage>,
@@ -475,7 +481,8 @@ impl Assistant {
         let stream_id = format!("{conv}/{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let mut rx = self.events.subscribe();
         self.progress(conv, "starting", purpose.label(), serde_json::json!({ "tier": tier }));
-        let call = self.llm.chat_json_streamed(tier, messages, schema, Some(stream_id.clone()));
+        let stream = Stream { stream_id: Some(stream_id.clone()), model: Some(model.to_string()).filter(|m| !m.is_empty()) };
+        let call = self.llm.chat_json_streamed(tier, messages, schema, stream);
         tokio::pin!(call);
         loop {
             tokio::select! {
@@ -569,13 +576,14 @@ impl Assistant {
         let mut messages = vec![ChatMessage::system(format!("{}\nAvailable intents:\n{}", prompts::ROUTER_SYSTEM, prompts::catalog(catalog)))];
         messages.extend(history.iter().cloned());
         messages.push(ChatMessage::user(state.request.clone()));
-        let route: Route = self.ask_model(&conv.id, Purpose::Route, Tier::Quick, messages, &prompts::route_schema()).await?.value;
+        let reply = self.ask_model::<Route>(&conv.id, &conv.model, Purpose::Route, Tier::Quick, messages, &prompts::route_schema()).await?;
+        let (route, model) = (reply.value, reply.model);
         tracing::debug!(?route, "routed");
         let known: HashSet<&str> = catalog.iter().map(|d| d.name.as_str()).collect();
         let selected: Vec<&IntentDef> = catalog.iter().filter(|d| route.intents.iter().any(|i| i == &d.name)).collect();
         match route.kind.as_str() {
             "answer_directly" if !route.answer.trim().is_empty() => {
-                conv.messages.push(self.assistant_item(&route.answer, vec![], Tier::Quick));
+                conv.messages.push(self.assistant_item(&route.answer, vec![], Tier::Quick, &model));
                 state.phase = Phase::Done;
             }
             "standing_task" => state.phase = Phase::Compile,
@@ -634,6 +642,7 @@ impl Assistant {
                 &format!("I couldn't find a matching document (searched for: {}).", queries.join(", ")),
                 vec![],
                 Tier::Quick,
+                "",
             ));
             return Ok(true);
         }
@@ -671,14 +680,15 @@ impl Assistant {
             user.push_str(&format!("\n[{}] title: {title}\nurl: {url}\ntext:\n{}\n", i + 1, crate::truncate_chars(content, 6000)));
         }
         let messages = vec![ChatMessage::system(prompts::DOC_ANSWER_SYSTEM), ChatMessage::user(user)];
-        let ans: DocAnswer = self.ask_model(&conv.id, Purpose::Docs, Tier::Work, messages, &prompts::doc_answer_schema()).await?.value;
+        let reply = self.ask_model::<DocAnswer>(&conv.id, &conv.model, Purpose::Docs, Tier::Work, messages, &prompts::doc_answer_schema()).await?;
+        let (ans, model) = (reply.value, reply.model);
         // Only keep links to documents we actually showed the model.
         let known: Vec<&(String, String, String)> = sources.iter().filter(|s| !s.1.is_empty()).collect();
         let mut links: Vec<Link> = ans.links.into_iter().filter(|l| known.iter().any(|s| s.1 == l.url)).collect();
         if links.is_empty() {
             links = known.iter().take(1).map(|s| Link { title: s.0.clone(), url: s.1.clone() }).collect();
         }
-        conv.messages.push(self.assistant_item(&ans.answer, links, Tier::Work));
+        conv.messages.push(self.assistant_item(&ans.answer, links, Tier::Work, &model));
         Ok(true)
     }
 
@@ -693,8 +703,8 @@ impl Assistant {
         if over_budget {
             messages.push(ChatMessage::user("Step limit reached. Reply now with {\"action\":\"final\", ...} using what you have."));
         }
-        let reply = self.ask_model::<AgentAction>(&conv.id, Purpose::Step, tier, messages, &prompts::action_schema()).await?;
-        let act = reply.value;
+        let reply = self.ask_model::<AgentAction>(&conv.id, &conv.model, Purpose::Step, tier, messages, &prompts::action_schema()).await?;
+        let (act, model) = (reply.value, reply.model);
         state.steps += 1;
         if act.action == "final" || over_budget {
             let text = if act.action == "final" && !act.answer.trim().is_empty() {
@@ -702,7 +712,7 @@ impl Assistant {
             } else {
                 format!("I stopped after {} steps without a complete answer.", self.opts.max_steps)
             };
-            conv.messages.push(self.assistant_item(&text, act.links.into_iter().filter(|l| !l.url.is_empty()).collect(), tier));
+            conv.messages.push(self.assistant_item(&text, act.links.into_iter().filter(|l| !l.url.is_empty()).collect(), tier, &model));
             return Ok(true);
         }
         let raw = serde_json::to_string(&serde_json::json!({"action": "call", "intent": act.intent, "input": act.input, "why": act.why}))?;
@@ -771,9 +781,11 @@ impl Assistant {
         ];
         let schema = prompts::task_schema();
         let mut draft = None;
+        let mut model = String::new();
         let mut last_err = String::new();
         for _ in 0..2 {
-            let reply = self.ask_model::<TaskDraft>(&conv.id, Purpose::Task, Tier::Work, messages.clone(), &schema).await?;
+            let reply = self.ask_model::<TaskDraft>(&conv.id, &conv.model, Purpose::Task, Tier::Work, messages.clone(), &schema).await?;
+            model = reply.model.clone();
             match validate_draft(&reply.value, catalog, events) {
                 Ok(()) => {
                     draft = Some(reply.value);
@@ -791,6 +803,7 @@ impl Assistant {
                 &format!("I couldn't turn this into a standing task ({last_err}). Could you rephrase it?"),
                 vec![],
                 Tier::Work,
+                "",
             ));
             return Ok(());
         };
@@ -809,15 +822,23 @@ impl Assistant {
             created_by: owner.to_string(),
         };
         let text = format!("{}\n\nThis task is a draft. Arm it to start.", task.explanation);
-        conv.messages.push(self.assistant_item(&text, vec![], Tier::Work));
+        conv.messages.push(self.assistant_item(&text, vec![], Tier::Work, &model));
         conv.draft_task = Some(task);
         Ok(())
     }
 
     // ------------------------------------------------------------ items
 
-    fn assistant_item(&self, text: &str, links: Vec<Link>, tier: Tier) -> ChatItem {
-        ChatItem { role: "assistant".into(), text: text.into(), ts_ms: self.clock.now_ms(), links, tier: Some(tier), ..Default::default() }
+    fn assistant_item(&self, text: &str, links: Vec<Link>, tier: Tier, model: &str) -> ChatItem {
+        ChatItem {
+            role: "assistant".into(),
+            text: text.into(),
+            ts_ms: self.clock.now_ms(),
+            links,
+            tier: Some(tier),
+            model: model.into(),
+            ..Default::default()
+        }
     }
 
     fn step_item(&self, intent: &str, input: &serde_json::Value, output: &serde_json::Value, why: &str, tier: Tier) -> ChatItem {
@@ -830,6 +851,7 @@ impl Assistant {
             output: truncate_output(output, 8000),
             links: vec![],
             tier: Some(tier),
+            model: String::new(),
         }
     }
 }

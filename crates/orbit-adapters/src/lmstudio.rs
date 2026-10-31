@@ -219,32 +219,43 @@ impl LmStudioAdapter {
     pub async fn chat(&self, req: ChatRequest) -> Result<ChatResponse> {
         validate_chat(&req)?;
         let tier = req.tier.unwrap_or(Tier::Quick);
-        let configured = self.tier_model(tier);
+        let (configured, forced) = common::chat_model(&req, || self.tier_model(tier));
         if configured.trim().is_empty() {
             return Err(OrbitError::unavailable(format!("llm.chat: no model configured for tier {tier:?}")));
         }
         let models = self.models().await.map_err(|e| {
             if e.code == ErrorCode::Unavailable { e } else { OrbitError::unavailable(format!("llm.chat: {}", e.message)) }
         })?;
-        let info = find_model(&models, &configured).cloned().ok_or_else(|| {
-            OrbitError::unavailable(format!("llm.chat: model {configured} ({tier:?} tier) is not downloaded in LM Studio"))
-        })?;
+        let info = match find_model(&models, &configured) {
+            Some(m) => m.clone(),
+            // A model the user picked that is gone won't come back by waiting.
+            None if forced => return Err(OrbitError::invalid(format!("model {configured} is not downloaded in LM Studio"))),
+            None => {
+                return Err(OrbitError::unavailable(format!(
+                    "llm.chat: model {configured} ({tier:?} tier) is not downloaded in LM Studio"
+                )))
+            }
+        };
+        // The quick tier's model stays loaded; anything else unloads after the idle time.
+        let resident = match forced {
+            false => tier == Tier::Quick,
+            true => find_model(&models, &self.tier_model(Tier::Quick)).is_some_and(|q| q.id == info.id),
+        };
         let progress = req.stream_id.as_deref().map(|id| common::Progress::new(self.ctx.events.clone(), &self.ctx.node_name, id, &info.id));
         if let Some(p) = &progress {
             p.set_stage(if info.loaded { "reading" } else { "loading" });
         }
         let cfg = (self.ctx.config_snapshot)();
-        let ttl = match tier {
-            Tier::Work => Some(cfg.models.work_idle_unload_secs).filter(|t| *t > 0),
-            Tier::Quick => {
-                // Resident tier: load explicitly (explicit loads have no idle TTL).
-                if !info.loaded {
-                    if let Err(e) = self.load(&info.id).await {
-                        tracing::warn!(model = %info.id, error = %e, "lmstudio: explicit load of quick tier failed; relying on JIT");
-                    }
+        let ttl = if resident {
+            // Resident: load explicitly (explicit loads have no idle TTL).
+            if !info.loaded {
+                if let Err(e) = self.load(&info.id).await {
+                    tracing::warn!(model = %info.id, error = %e, "lmstudio: explicit load of quick tier failed; relying on JIT");
                 }
-                None
             }
+            None
+        } else {
+            Some(cfg.models.work_idle_unload_secs).filter(|t| *t > 0)
         };
         let body = build_chat_body(&req, &info.id, ttl)?;
         let start = Instant::now();
@@ -253,7 +264,7 @@ impl LmStudioAdapter {
                 // The work tier loads just in time inside the request: watch for the end of
                 // the load to switch "loading" to "reading".
                 let _watch = (p.stage() == "loading").then(|| self.watch_load(p.clone(), info.id.clone()));
-                if tier == Tier::Quick {
+                if resident {
                     p.set_stage("reading");
                 }
                 self.chat_streamed(body, p).await?
@@ -521,6 +532,7 @@ impl LmStudioAdapter {
                         "json_schema": {"type": ["object", "null"], "description": "JSON Schema for structured output"},
                         "images": {"type": "array", "items": {"type": "string", "pattern": "^(data:image/|https?://)"}, "description": "Image data URLs attached to the last user message"},
                         "stream_id": {"type": ["string", "null"], "description": "Stream the reply and emit llm.progress events with this id"},
+                        "model": {"type": ["string", "null"], "description": "Use this model instead of the tier's"},
                     },
                     "required": ["messages"],
                 }),
@@ -540,6 +552,7 @@ impl LmStudioAdapter {
                 n,
                 true,
             ),
+            common::llm_models_def(a, n),
             intent(
                 "llm.status",
                 "LLM tier status",
@@ -849,6 +862,16 @@ impl Adapter for LmStudioAdapter {
             "llm.status" => {
                 let models = self.models().await.ok();
                 Ok(self.tier_status(models.as_deref()).await)
+            }
+            "llm.models" => {
+                let models: Vec<orbit_core::LlmModel> = self
+                    .models()
+                    .await?
+                    .into_iter()
+                    .filter(|m| m.kind != "embeddings" && m.kind != "embedding")
+                    .map(|m| orbit_core::LlmModel { title: m.id.clone(), vision: m.kind == "vlm", loaded: m.loaded, id: m.id, size_bytes: 0 })
+                    .collect();
+                Ok(json!({"models": models}))
             }
             _ => Err(OrbitError::not_found(format!("lmstudio: unknown intent {intent}"))),
         }

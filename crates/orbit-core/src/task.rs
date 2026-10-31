@@ -197,6 +197,8 @@ pub struct Conversation {
     /// Draft standing task compiled from the request, awaiting the user's "arm".
     pub draft_task: Option<TaskSpec>,
     pub pending_approvals: Vec<String>,
+    /// Model the user picked for this conversation; empty = Auto (the quick and work tiers).
+    pub model: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -212,6 +214,9 @@ pub struct ChatItem {
     /// Links to source documents etc.
     pub links: Vec<Link>,
     pub tier: Option<Tier>,
+    /// Model that wrote an assistant answer.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub model: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

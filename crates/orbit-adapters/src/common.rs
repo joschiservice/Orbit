@@ -234,3 +234,36 @@ pub struct AbortOnDrop(pub tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) { self.0.abort() }
 }
+
+/// The internal `llm.models` intent: chat models this node can run (for model pickers).
+pub fn llm_models_def(adapter: &str, node: &str) -> IntentDef {
+    intent(
+        "llm.models",
+        "Chat models",
+        "Chat models downloaded on this node (no embedding models), with load state.",
+        Permission::Read,
+        empty_input(),
+        json!({
+            "type": "object",
+            "properties": {
+                "models": {"type": "array", "items": {"type": "object", "properties": {
+                    "id": {"type": "string"}, "title": {"type": "string"}, "loaded": {"type": "boolean"},
+                    "size_bytes": {"type": "integer"}, "vision": {"type": "boolean"},
+                }, "required": ["id"]}},
+            },
+            "required": ["models"],
+        }),
+        adapter,
+        node,
+        true,
+    )
+}
+
+/// The model a chat uses: the forced one (`ChatRequest.model`) or the tier's.
+/// Returns `(model, forced)`.
+pub fn chat_model(req: &orbit_core::ChatRequest, tier_model: impl FnOnce() -> String) -> (String, bool) {
+    match req.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) => (m.to_string(), true),
+        None => (tier_model(), false),
+    }
+}

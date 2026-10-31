@@ -100,3 +100,34 @@ struct AssistantTests {
         #expect(kinds == ["user", "steps2", "failed", "note"])
     }
 }
+
+@Suite("Assistant: model picker")
+struct AssistantModelTests {
+    @Test func modelsAndForcedModel() async throws {
+        let backend = MockBackend(tick: false, speed: 0.01)
+        let api = OrbitAPI(backend: backend, kind: .mock)
+        let info = try await api.assistantModels()
+        #expect(info.auto.quick == "google/gemma-4-26b-a4b" && info.auto.work == "qwen/qwen3.8-27b")
+        #expect(info.models.contains { $0.id == "mistralai/ministral-8b" })
+        #expect(!info.models.contains { $0.id.contains("embed") })
+
+        let conv = try await api.ask("What did I pay for electricity last year?", model: "mistralai/ministral-8b")
+        #expect(conv.model == "mistralai/ministral-8b")
+        try await waitUntil { (try? await api.conversation(conv.id).status) == "done" }
+        #expect(try await api.conversation(conv.id).messages.last?.model == "mistralai/ministral-8b")
+        // Back to Auto.
+        _ = try await api.ask("And the year before?", conversationID: conv.id, model: "")
+        #expect(try await api.conversation(conv.id).model == "")
+    }
+
+    @MainActor @Test func pickerStateIsPerChat() async throws {
+        let app = AppModel.preview()
+        let saved = app.newChatModel
+        defer { app.newChatModel = saved }
+        app.setChatModel("qwen/qwen3.8-27b", for: nil)
+        #expect(app.chatModel(for: nil) == "qwen/qwen3.8-27b")
+        app.setChatModel("", for: "c1")
+        #expect(app.chatModel(for: "c1") == "")
+        #expect(shortModelName("google/gemma-4-26b-a4b") == "gemma-4-26b-a4b")
+    }
+}

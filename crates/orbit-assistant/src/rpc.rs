@@ -20,6 +20,9 @@ struct AskParams {
     text: String,
     #[serde(default)]
     conversation_id: Option<String>,
+    /// "" = Auto, a model id forces it; absent keeps the conversation's choice.
+    #[serde(default)]
+    model: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -137,6 +140,7 @@ impl RpcHandler for AssistantRpc {
             "assistant.list",
             "assistant.cancel",
             "assistant.delete",
+            "assistant.models",
             "approvals.list",
             "approvals.decide",
             "tasks.list",
@@ -158,7 +162,7 @@ impl RpcHandler for AssistantRpc {
         match method {
             "assistant.ask" => {
                 let p: AskParams = parse(params)?;
-                let conv = rt.assistant().ask(&ctx.peer, &p.text, p.conversation_id.as_deref()).await?;
+                let conv = rt.assistant().ask(&ctx.peer, &p.text, p.conversation_id.as_deref(), p.model.as_deref()).await?;
                 Ok(serde_json::to_value(conv)?)
             }
             "assistant.get" => {
@@ -173,6 +177,7 @@ impl RpcHandler for AssistantRpc {
                 let p: IdParams = parse(params)?;
                 Ok(serde_json::to_value(rt.assistant().cancel(&p.id).await?)?)
             }
+            "assistant.models" => Ok(rt.models().await),
             "assistant.delete" => {
                 let p: IdParams = parse(params)?;
                 Ok(serde_json::json!({ "deleted": rt.assistant().delete(&p.id).await? }))

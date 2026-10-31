@@ -113,6 +113,21 @@ impl AssistantRuntime {
     pub fn config(&self) -> &Arc<dyn ConfigStore> { &self.config }
     pub(crate) fn db(&self) -> &Db { &self.db }
 
+    /// For model pickers: what Auto uses (`{quick, work}` model names) and the chat models
+    /// Local AI can run (`llm.models`; empty with `error` when it is unreachable).
+    pub async fn models(&self) -> serde_json::Value {
+        let cfg = self.config.snapshot();
+        let auto = serde_json::json!({ "quick": cfg.models.quick.model, "work": cfg.models.work.model });
+        let listed = match self.invoker.get() {
+            Ok(inv) => inv.invoke(orbit_core::IntentCtx::system(), "llm.models", serde_json::json!({})).await,
+            Err(e) => Err(e),
+        };
+        match listed {
+            Ok(v) => serde_json::json!({ "auto": auto, "models": v["models"], "error": null }),
+            Err(e) => serde_json::json!({ "auto": auto, "models": [], "error": e.message }),
+        }
+    }
+
     /// When the scheduler will next run a time-triggered task (never before `now_ms`;
     /// `None` for event triggers or an invalid cron). Used by `ambient.feed`.
     pub async fn next_run_ms(&self, task: &orbit_core::TaskSpec, now_ms: i64) -> Option<i64> {
