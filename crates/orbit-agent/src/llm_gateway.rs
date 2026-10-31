@@ -13,6 +13,9 @@
 //! * `POST /v1/chat/completions` → `{model, messages, temperature?, max_tokens?,
 //!   max_completion_tokens?, response_format?, stream?}`; text and `image_url` parts.
 //!   `stream: true` is answered as server-sent events with the whole reply in one chunk.
+//! * `POST /v1/embeddings` → `{input: string | [string], input_type?: "document" | "query"}`
+//!   with the configured embedding model (`llm.embed`; `model` is ignored). orbit-mail uses
+//!   it for semantic search.
 
 use crate::agent::Core;
 use axum::extract::State;
@@ -67,9 +70,14 @@ pub(crate) async fn run(core: Arc<Core>) {
     if std::env::var("ORBIT_NO_LLM_GATEWAY").is_ok_and(|v| v == "1") {
         return;
     }
+    // Local services (orbit-mail) read the token from secrets.toml.
+    if let Err(e) = ensure_token(&core.paths) {
+        tracing::warn!(error = %e, "llm gateway: cannot create its token");
+    }
     let app = Router::new()
         .route("/v1/models", get(models))
         .route("/v1/chat/completions", post(chat))
+        .route("/v1/embeddings", post(embeddings))
         .with_state(core.clone());
     for addr in listen_addrs() {
         match tokio::net::TcpListener::bind(addr).await {
@@ -227,6 +235,42 @@ async fn chat(State(core): State<Arc<Core>>, headers: HeaderMap, Json(body): Jso
         "usage": usage,
     }))
     .into_response()
+}
+
+async fn embeddings(State(core): State<Arc<Core>>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authorized(&core, &headers) {
+        return error(StatusCode::UNAUTHORIZED, "missing or wrong Orbit gateway token");
+    }
+    let texts: Vec<String> = match &body["input"] {
+        Value::String(s) => vec![s.clone()],
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+        _ => vec![],
+    };
+    if texts.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "input must be a string or an array of strings");
+    }
+    let kind = match body["input_type"].as_str().unwrap_or("document") {
+        "query" | "search_query" => "query",
+        _ => "document",
+    };
+    let mut model = String::new();
+    let mut data = vec![];
+    for batch in texts.chunks(orbit_core::EMBED_MAX_TEXTS) {
+        let input = json!({ "texts": batch, "kind": kind });
+        let out = match core.router.invoke(IntentCtx::system(), "llm.embed", input).await {
+            Ok(v) => v,
+            Err(e) => {
+                let status = if e.code == orbit_core::ErrorCode::Unavailable { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_GATEWAY };
+                return error(status, e.message);
+            }
+        };
+        let r: orbit_core::EmbedResponse = serde_json::from_value(out).unwrap_or_default();
+        model = r.model;
+        for v in r.vectors {
+            data.push(json!({ "object": "embedding", "index": data.len(), "embedding": v }));
+        }
+    }
+    Json(json!({ "object": "list", "data": data, "model": model, "usage": { "prompt_tokens": 0, "total_tokens": 0 } })).into_response()
 }
 
 #[cfg(test)]

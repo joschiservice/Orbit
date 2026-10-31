@@ -19,7 +19,7 @@ async fn lmstudio_status_and_chat() {
         models: ModelsConfig {
             quick: TierConfig { model: model.clone(), resident: true, context: 4096 },
             work: TierConfig { model: model.clone(), resident: false, context: 4096 },
-            work_idle_unload_secs: 60,
+            work_idle_unload_secs: 60, embed: String::new(),
         },
         ..Default::default()
     };
@@ -82,7 +82,7 @@ async fn lmstudio_streamed_chat() {
         models: ModelsConfig {
             quick: TierConfig { model: model.clone(), resident: true, context: 4096 },
             work: TierConfig { model: model.clone(), resident: false, context: 4096 },
-            work_idle_unload_secs: 120,
+            work_idle_unload_secs: 120, embed: String::new(),
         },
         ..Default::default()
     };

@@ -375,6 +375,33 @@ impl LmStudioAdapter {
         }))
     }
 
+    /// `llm.embed` through `/v1/embeddings` with the configured embedding model (loaded on
+    /// demand, unloaded after the work tier's idle time).
+    pub async fn embed(&self, req: orbit_core::EmbedRequest) -> Result<orbit_core::EmbedResponse> {
+        let cfg = (self.ctx.config_snapshot)();
+        let wanted = cfg.models.embed_model().to_string();
+        let models = self.models().await.map_err(|e| {
+            if e.code == ErrorCode::Unavailable { e } else { OrbitError::unavailable(format!("llm.embed: {}", e.message)) }
+        })?;
+        let info = common::find_embedding_model(&models, &wanted, |m| m.id.as_str(), |m| m.kind.starts_with("embedding"))
+            .cloned()
+            .ok_or_else(|| OrbitError::unavailable(format!("llm.embed: embedding model {wanted} is not downloaded in LM Studio")))?;
+        let input: Vec<String> = req.texts.iter().map(|t| orbit_core::embed_input(&info.id, &req.kind, t)).collect();
+        let mut body = json!({"model": info.id, "input": input});
+        if cfg.models.work_idle_unload_secs > 0 {
+            body["ttl"] = json!(cfg.models.work_idle_unload_secs);
+        }
+        let resp = self
+            .req(&self.chat_http, reqwest::Method::POST, "/v1/embeddings")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| map_reqwest("lmstudio", e))?;
+        let v = json_response("lmstudio", resp).await.map_err(chat_error)?;
+        let vectors = parse_embeddings(&v, req.texts.len())?;
+        Ok(orbit_core::EmbedResponse { dims: vectors.first().map(|x| x.len()).unwrap_or(0), model: info.id, vectors })
+    }
+
     async fn status(&self) -> Value {
         match self.models().await {
             Ok(models) => {
@@ -553,6 +580,7 @@ impl LmStudioAdapter {
                 true,
             ),
             common::llm_models_def(a, n),
+            common::llm_embed_def(a, n),
             intent(
                 "llm.status",
                 "LLM tier status",
@@ -566,6 +594,26 @@ impl LmStudioAdapter {
             ),
         ]
     }
+}
+
+/// OpenAI-style `{data: [{index, embedding}]}` → vectors in input order.
+pub fn parse_embeddings(v: &Value, expected: usize) -> Result<Vec<Vec<f32>>> {
+    let mut rows: Vec<(usize, Vec<f32>)> = v["data"]
+        .as_array()
+        .ok_or_else(|| OrbitError::internal("embeddings response has no data"))?
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let idx = d["index"].as_u64().map(|x| x as usize).unwrap_or(i);
+            let e = d["embedding"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect()).unwrap_or_default();
+            (idx, e)
+        })
+        .collect();
+    rows.sort_by_key(|r| r.0);
+    if rows.len() != expected || rows.iter().any(|r| r.1.is_empty()) {
+        return Err(OrbitError::internal(format!("embeddings response has {} vectors for {expected} texts", rows.len())));
+    }
+    Ok(rows.into_iter().map(|r| r.1).collect())
 }
 
 /// A failed chat request: a missing model means the tier is unavailable (retry later).
@@ -863,6 +911,7 @@ impl Adapter for LmStudioAdapter {
                 let models = self.models().await.ok();
                 Ok(self.tier_status(models.as_deref()).await)
             }
+            "llm.embed" => Ok(serde_json::to_value(self.embed(common::embed_request(input)?).await?)?),
             "llm.models" => {
                 let models: Vec<orbit_core::LlmModel> = self
                     .models()

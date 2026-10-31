@@ -229,6 +229,38 @@ impl OllamaAdapter {
         Ok(out)
     }
 
+    /// `llm.embed` through `/api/embed` with the configured embedding model.
+    pub async fn embed(&self, req: orbit_core::EmbedRequest) -> Result<orbit_core::EmbedResponse> {
+        let wanted = (self.ctx.config_snapshot)().models.embed_model().to_string();
+        let models = self.models().await.map_err(|e| {
+            if e.code == ErrorCode::Unavailable { e } else { OrbitError::unavailable(format!("llm.embed: {}", e.message)) }
+        })?;
+        let info = common::find_embedding_model(&models, &wanted, |m| m.id.as_str(), |m| m.kind == "embeddings" || m.id.contains("embed"))
+            .cloned()
+            .ok_or_else(|| OrbitError::unavailable(format!("llm.embed: embedding model {wanted} is not pulled in Ollama")))?;
+        let input: Vec<String> = req.texts.iter().map(|t| orbit_core::embed_input(&info.id, &req.kind, t)).collect();
+        let (keep_alive, _) = self.tier_params(Tier::Work);
+        let mut body = json!({"model": info.id, "input": input});
+        if let Some(k) = keep_alive.to_json() {
+            body["keep_alive"] = k;
+        }
+        let resp = self
+            .req(&self.chat_http, reqwest::Method::POST, "/api/embed")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| map_reqwest("ollama", e))?;
+        let v = json_response("ollama", resp).await?;
+        let vectors: Vec<Vec<f32>> = v["embeddings"]
+            .as_array()
+            .map(|a| a.iter().map(|e| e.as_array().map(|x| x.iter().filter_map(|f| f.as_f64()).map(|f| f as f32).collect()).unwrap_or_default()).collect())
+            .unwrap_or_default();
+        if vectors.len() != req.texts.len() || vectors.iter().any(|x: &Vec<f32>| x.is_empty()) {
+            return Err(OrbitError::internal(format!("ollama: {} embeddings for {} texts", vectors.len(), req.texts.len())));
+        }
+        Ok(orbit_core::EmbedResponse { dims: vectors[0].len(), model: info.id, vectors })
+    }
+
     pub async fn chat(&self, req: ChatRequest) -> Result<ChatResponse> {
         validate_chat(&req)?;
         let tier = req.tier.unwrap_or(Tier::Quick);
@@ -467,6 +499,7 @@ impl OllamaAdapter {
                 true,
             ),
             common::llm_models_def(a, n),
+            common::llm_embed_def(a, n),
             intent(
                 "llm.status",
                 "LLM tier status",
@@ -692,6 +725,7 @@ impl Adapter for OllamaAdapter {
                 let models = self.models().await.ok();
                 Ok(self.tier_status(models.as_deref()))
             }
+            "llm.embed" => Ok(serde_json::to_value(self.embed(common::embed_request(input)?).await?)?),
             "llm.models" => {
                 let models: Vec<orbit_core::LlmModel> = self
                     .models()

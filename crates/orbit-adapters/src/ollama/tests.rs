@@ -9,7 +9,7 @@ fn config(quick: &str, quick_resident: bool, work: &str, idle: u64) -> OrbitConf
         models: ModelsConfig {
             quick: TierConfig { model: quick.into(), resident: quick_resident, context: 8192 },
             work: TierConfig { model: work.into(), resident: false, context: 32768 },
-            work_idle_unload_secs: idle,
+            work_idle_unload_secs: idle, embed: String::new(),
         },
         ..Default::default()
     }

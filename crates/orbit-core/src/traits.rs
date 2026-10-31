@@ -225,6 +225,40 @@ pub struct ChatRequest {
     pub model: Option<String>,
 }
 
+/// Input of the internal `llm.embed` intent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmbedRequest {
+    pub texts: Vec<String>,
+    /// "document" (stored text) | "query" (a search; instruction-tuned models get their
+    /// query prompt).
+    pub kind: String,
+}
+
+/// Output of `llm.embed`: one vector per text, in order.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmbedResponse {
+    pub model: String,
+    pub dims: usize,
+    pub vectors: Vec<Vec<f32>>,
+}
+
+/// Most texts one `llm.embed` call takes, and the longest text (chars) it embeds.
+pub const EMBED_MAX_TEXTS: usize = 64;
+pub const EMBED_MAX_CHARS: usize = 8000;
+
+/// The text sent to the embedding model. Qwen3-Embedding expects queries as
+/// `Instruct: …\nQuery:…` and documents as they are.
+pub fn embed_input(model: &str, kind: &str, text: &str) -> String {
+    let text: String = text.chars().take(EMBED_MAX_CHARS).collect();
+    if kind == "query" && model.to_ascii_lowercase().contains("qwen3-embedding") {
+        format!("Instruct: Given a search query, retrieve the emails and documents that answer it\nQuery:{text}")
+    } else {
+        text
+    }
+}
+
 /// One chat model a node can run (`llm.models`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

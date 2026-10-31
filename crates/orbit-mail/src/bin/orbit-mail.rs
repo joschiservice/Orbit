@@ -95,6 +95,11 @@ async fn run(opt: Opt) -> Result<()> {
             let token = token(&paths, token_file)?;
             let svc = Service::open(&data)?;
             svc.spawn_commit_loop();
+            // Semantic search through the local agent's Local AI endpoint (ORBIT_MAIL_SEMANTIC=0 turns it off).
+            if std::env::var("ORBIT_MAIL_SEMANTIC").map(|v| v != "0").unwrap_or(true) {
+                let base = std::env::var("ORBIT_LLM_GATEWAY").unwrap_or_else(|_| orbit_mail::semantic::DEFAULT_GATEWAY.into());
+                svc.enable_semantic(orbit_mail::semantic::Embedder::new(&base, orbit_mail::semantic::TokenSource::Secrets(paths.secrets_toml())));
+            }
             let app = orbit_mail::api::router(svc.clone(), token);
             let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("binding {addr}"))?;
             tracing::info!(%addr, data = %data.display(), "orbit-mail listening; waiting for the mail adapter to push accounts");

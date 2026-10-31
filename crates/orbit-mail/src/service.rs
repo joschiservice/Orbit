@@ -167,10 +167,18 @@ pub struct SearchResponse {
     pub hits: Vec<Hit>,
     /// The fuzzy retry was used.
     pub fuzzy: bool,
+    /// Matches by meaning were fused in.
+    pub semantic: bool,
     /// Server-side search errors (light-mode fallback), per account.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub server_errors: Vec<String>,
 }
+
+/// Messages considered from the semantic side of a search.
+const SEMANTIC_CANDIDATES: usize = 50;
+/// Cosine below this is not a match; nor is anything this far below the best match.
+const SEMANTIC_MIN: f32 = 0.3;
+const SEMANTIC_SPREAD: f32 = 0.15;
 
 pub struct Service {
     pub data_dir: PathBuf,
@@ -183,6 +191,8 @@ pub struct Service {
     pub started_ms: i64,
     /// Serializes index writes that must be committed together with an event.
     pub commit_lock: tokio::sync::Mutex<()>,
+    /// Semantic search, once [`Service::enable_semantic`] ran.
+    pub semantic: std::sync::OnceLock<Arc<crate::semantic::Semantic>>,
 }
 
 pub fn label_display(l: &str) -> String {
@@ -221,6 +231,7 @@ impl Service {
             accounts_rev: RwLock::new(String::new()),
             started_ms: orbit_core::now_ms(),
             commit_lock: tokio::sync::Mutex::new(()),
+            semantic: std::sync::OnceLock::new(),
         });
         let s = svc.clone();
         tokio::task::spawn_blocking(move || {
@@ -444,6 +455,65 @@ impl Service {
         Ok(n)
     }
 
+    /// Start semantic search: embed messages through `embedder` in the background.
+    pub fn enable_semantic(self: &Arc<Self>, embedder: crate::semantic::Embedder) {
+        let sem = crate::semantic::Semantic::new(embedder);
+        if self.semantic.set(sem.clone()).is_ok() {
+            tokio::spawn(crate::semantic::run(self.clone(), sem));
+        }
+    }
+
+    /// New mail arrived: embed it soon.
+    pub fn semantic_wake(&self) {
+        if let Some(s) = self.semantic.get() {
+            s.wake.notify_one();
+        }
+    }
+
+    pub fn semantic_status(&self) -> Option<crate::semantic::SemanticStatus> { self.semantic.get().map(|s| s.status()) }
+
+    /// Plain text of a message for embedding: from the archived blob, else the stored snippet.
+    pub(crate) fn body_text(&self, m: &MessageRow) -> String {
+        match m.blob.as_ref().and_then(|sha| self.blobs.get(sha).ok()) {
+            Some(raw) => mime::parse(&raw).text,
+            None => m.snippet.clone(),
+        }
+    }
+
+    /// Message ids by meaning for `node`'s free text, best first, that also satisfy its
+    /// filters. `None` when semantic search can't run (not enabled, nothing indexed yet,
+    /// Local AI away); keyword search then works alone.
+    async fn semantic_ids(self: &Arc<Self>, node: &query::Node, accounts: &[String]) -> Option<Vec<String>> {
+        let sem = self.semantic.get()?;
+        let model = {
+            let idx = sem.index.read().unwrap();
+            if idx.chunks() == 0 {
+                return None;
+            }
+            idx.model.clone()
+        };
+        let text = node.free_text();
+        let (got, v) = match tokio::time::timeout(Duration::from_secs(10), sem.embedder.embed(&[text], "query")).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                tracing::debug!("semantic search skipped: {e}");
+                return None;
+            }
+            Err(_) => return None,
+        };
+        if got != model {
+            return None;
+        }
+        let cands = sem.index.read().unwrap().search(&v[0], SEMANTIC_CANDIDATES);
+        // Weak matches only add noise: keep those close to the best one.
+        let best = cands.first().map(|c| c.1).unwrap_or(0.0);
+        let cands: Vec<String> = cands.into_iter().filter(|c| c.1 >= SEMANTIC_MIN && c.1 >= best - SEMANTIC_SPREAD).map(|c| c.0).collect();
+        let s = self.clone();
+        let (filter, accounts2, ids) = (node.without_free_text(), accounts.to_vec(), cands.clone());
+        let allowed = tokio::task::spawn_blocking(move || s.index.filter_ids(&filter, &accounts2, &ids)).await.ok()?.ok()?;
+        Some(cands.into_iter().filter(|id| allowed.contains(id)).collect())
+    }
+
     /// Re-derive the index document of a message from its blob (full) or snippet (light).
     pub fn reindex_message(&self, m: &MessageRow) -> Result<()> {
         let (body, att) = match &m.blob {
@@ -527,14 +597,27 @@ impl Service {
             allowed.retain(|x| named.contains(x));
         }
         let limit = limit.clamp(1, 200);
+        // Free-text searches on the first page also match by meaning (fused with keywords).
+        let semantic = if offset == 0 && node.has_free_text() { self.semantic_ids(&node, &allowed).await } else { None };
+        let kw_limit = if semantic.is_some() { limit.max(SEMANTIC_CANDIDATES) } else { limit };
         let s = self.clone();
         let (n2, allowed2) = (node.clone(), allowed.clone());
-        let res = tokio::task::spawn_blocking(move || s.index.search(&n2, &SearchOpts { accounts: allowed2, limit, offset })).await??;
-        let mut out = SearchResponse { total: res.total, fuzzy: res.fuzzy, ..Default::default() };
-        for h in res.hits {
-            if let Some(m) = self.db.message(&h.id)? {
-                let snippet = if h.snippet.is_empty() { m.snippet.chars().take(220).collect() } else { h.snippet };
-                out.hits.push(Self::hit_from_row(&m, snippet, h.score, "local"));
+        let res = tokio::task::spawn_blocking(move || s.index.search(&n2, &SearchOpts { accounts: allowed2, limit: kw_limit, offset })).await??;
+        let mut out = SearchResponse { total: res.total, fuzzy: res.fuzzy, semantic: semantic.is_some(), ..Default::default() };
+        let snippets: HashMap<String, String> = res.hits.iter().map(|h| (h.id.clone(), h.snippet.clone())).collect();
+        let ranked: Vec<(String, f32)> = match semantic {
+            Some(sem) => {
+                let kw: Vec<String> = res.hits.iter().map(|h| h.id.clone()).collect();
+                let fused = crate::semantic::fuse(&[kw, sem]);
+                out.total = out.total.max(fused.len());
+                fused.into_iter().take(limit).collect()
+            }
+            None => res.hits.iter().map(|h| (h.id.clone(), h.score)).collect(),
+        };
+        for (id, score) in ranked {
+            if let Some(m) = self.db.message(&id)? {
+                let snippet = snippets.get(&id).filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| m.snippet.chars().take(220).collect());
+                out.hits.push(Self::hit_from_row(&m, snippet, score, "local"));
             }
         }
         // Light accounts: older mail lives only on the server.

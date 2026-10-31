@@ -840,6 +840,7 @@ impl Sess<'_> {
             created_ms: orbit_core::now_ms(),
         };
         self.svc.db.put_message(&msg).map_err(db_err)?;
+        self.svc.semantic_wake();
         self.svc.db.add_location(&acct, folder, row.uidvalidity, uid, &id).map_err(db_err)?;
         let body = if light { msg.snippet.clone() } else { parsed.text.clone() };
         let doc = self.svc.index_doc(&msg, &body, &attachment_text);

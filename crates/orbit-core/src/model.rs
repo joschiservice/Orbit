@@ -202,6 +202,17 @@ pub struct ModelsConfig {
     pub work: TierConfig,
     /// Seconds of idle after which the on-demand work tier unloads.
     pub work_idle_unload_secs: u64,
+    /// Embedding model for semantic search (`llm.embed`); empty = [`DEFAULT_EMBED_MODEL`].
+    pub embed: String,
+}
+
+/// Multilingual (German, Japanese, …), small enough to stay loaded next to the chat models.
+pub const DEFAULT_EMBED_MODEL: &str = "qwen3-embedding-0.6b";
+
+impl ModelsConfig {
+    pub fn embed_model(&self) -> &str {
+        if self.embed.trim().is_empty() { DEFAULT_EMBED_MODEL } else { self.embed.trim() }
+    }
 }
 
 impl Default for ModelsConfig {
@@ -210,6 +221,7 @@ impl Default for ModelsConfig {
             quick: TierConfig { model: "google/gemma-4-26b-a4b".into(), resident: true, context: 32768 },
             work: TierConfig { model: "qwen/qwen3.8-27b".into(), resident: false, context: 65536 },
             work_idle_unload_secs: 600,
+            embed: DEFAULT_EMBED_MODEL.into(),
         }
     }
 }

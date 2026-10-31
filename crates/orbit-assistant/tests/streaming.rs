@@ -149,7 +149,7 @@ async fn models_rpc_lists_auto_and_downloaded() {
         models: orbit_core::ModelsConfig {
             quick: orbit_core::TierConfig { model: "google/gemma-4-26b-a4b".into(), resident: true, context: 8192 },
             work: orbit_core::TierConfig { model: "qwen/qwen3.8-27b".into(), resident: false, context: 32768 },
-            work_idle_unload_secs: 600,
+            work_idle_unload_secs: 600, embed: String::new(),
         },
         ..Default::default()
     });

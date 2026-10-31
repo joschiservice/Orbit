@@ -361,6 +361,35 @@ impl Node {
         any
     }
 
+    /// The positive free-text words and phrases, for semantic search.
+    pub fn free_text(&self) -> String {
+        let mut out: Vec<String> = vec![];
+        self.walk(&mut |t, pos| {
+            if let (true, Term::Text(w) | Term::Phrase(w)) = (pos, t) {
+                out.push(w.clone())
+            }
+        });
+        out.join(" ")
+    }
+
+    /// The query without its positive free text: the filters (sender, dates, labels,
+    /// exclusions …) that semantic matches must also satisfy. An `OR` that involves free
+    /// text is dropped as a whole.
+    pub fn without_free_text(&self) -> Node {
+        fn strip(n: &Node) -> Option<Node> {
+            match n {
+                Node::Term(Term::Text(_) | Term::Phrase(_)) => None,
+                Node::Term(_) | Node::Not(_) => Some(n.clone()),
+                Node::And(v) => Some(Node::And(v.iter().filter_map(strip).collect())),
+                Node::Or(v) => {
+                    let kept: Vec<Node> = v.iter().filter_map(strip).collect();
+                    (kept.len() == v.len()).then_some(Node::Or(kept))
+                }
+            }
+        }
+        simplify(strip(self).unwrap_or(Node::And(vec![])))
+    }
+
     /// Account ids named by top-level positive `account:` terms.
     pub fn accounts(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -466,6 +495,18 @@ mod tests {
     }
     fn t(x: Term) -> Node {
         Node::Term(x)
+    }
+
+    #[test]
+    fn free_text_split() {
+        let q = p("kaution \"neue wohnung\" from:vermieter newer_than:1y -werbung");
+        assert_eq!(q.free_text(), "kaution neue wohnung");
+        let f = q.without_free_text();
+        assert!(!f.has_free_text());
+        assert_eq!(f.free_text(), "");
+        assert!(matches!(&f, Node::And(v) if v.len() == 3), "{f:?}");
+        assert!(p("rent OR miete").without_free_text().is_empty());
+        assert!(p("").without_free_text().is_empty());
     }
 
     #[test]

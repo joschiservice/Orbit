@@ -101,7 +101,7 @@ async fn put_accounts(State(st): State<ApiState>, Json(b): Json<AccountsBody>) -
 }
 
 async fn get_accounts(State(st): State<ApiState>) -> Json<Value> {
-    Json(json!({"accounts": st.svc.statuses(), "accounts_rev": st.svc.accounts_rev()}))
+    Json(json!({"accounts": st.svc.statuses(), "accounts_rev": st.svc.accounts_rev(), "semantic": st.svc.semantic_status()}))
 }
 
 async fn sync_one(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {

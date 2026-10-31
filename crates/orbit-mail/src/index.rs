@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use tantivy::collector::{Count, TopDocs};
 use tantivy::query::{
     AllQuery, BooleanQuery, BoostQuery, DisjunctionMaxQuery, EmptyQuery, FuzzyTermQuery, Occur, PhraseQuery, Query, RangeQuery,
-    TermQuery,
+    TermQuery, TermSetQuery,
 };
 use tantivy::schema::{
     Facet, FacetOptions, Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value, FAST, INDEXED, STORED, STRING,
@@ -534,6 +534,26 @@ impl MailIndex {
                 searcher.search(&query, &(Count, TopDocs::with_limit(limit).and_offset(opts.offset).order_by_fast_field::<i64>("date", Order::Desc)))?;
             Ok((n, top.into_iter().map(|(d, a)| (1.0, d.unwrap_or(0), a)).collect(), query))
         }
+    }
+
+    /// Which of `ids` match `filter` (no free text) within `accounts`.
+    pub fn filter_ids(&self, filter: &Node, accounts: &[String], ids: &[String]) -> Result<std::collections::HashSet<String>> {
+        if ids.is_empty() || accounts.is_empty() {
+            return Ok(Default::default());
+        }
+        let terms: Vec<Term> = ids.iter().map(|id| Term::from_field_text(self.f.id, id)).collect();
+        let q = BooleanQuery::new(vec![(Occur::Must, self.build_query(filter, false)), (Occur::Must, Box::new(TermSetQuery::new(terms)))]);
+        let query = self.with_account_filter(Box::new(q), accounts);
+        let searcher = self.reader.searcher();
+        let top = searcher.search(&query, &TopDocs::with_limit(ids.len()).order_by_score())?;
+        let mut out = std::collections::HashSet::new();
+        for (_, addr) in top {
+            let doc: TantivyDocument = searcher.doc(addr)?;
+            if let Some(id) = doc.get_first(self.f.id).and_then(|v| v.as_str()) {
+                out.insert(id.to_string());
+            }
+        }
+        Ok(out)
     }
 
     /// Search. Results are BM25-ranked when the query has free text, else newest first.

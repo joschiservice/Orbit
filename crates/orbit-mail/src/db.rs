@@ -73,6 +73,20 @@ CREATE TABLE IF NOT EXISTS bandwidth (
     bytes INTEGER NOT NULL,
     PRIMARY KEY (account, day)
 );
+-- Semantic search: int8 chunk vectors (see semantic.rs) and which messages are done.
+CREATE TABLE IF NOT EXISTS embeddings (
+    message TEXT NOT NULL,
+    chunk INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    scale REAL NOT NULL,
+    vec BLOB NOT NULL,
+    PRIMARY KEY (message, chunk)
+);
+CREATE TABLE IF NOT EXISTS embedded (
+    message TEXT PRIMARY KEY,
+    model TEXT NOT NULL,
+    chunks INTEGER NOT NULL
+);
 "#;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -406,7 +420,78 @@ impl Db {
         let c = self.c();
         c.execute("DELETE FROM messages WHERE id = ?1", params![id])?;
         c.execute("DELETE FROM locations WHERE message = ?1", params![id])?;
+        c.execute("DELETE FROM embeddings WHERE message = ?1", params![id])?;
+        c.execute("DELETE FROM embedded WHERE message = ?1", params![id])?;
         Ok(())
+    }
+
+    // ------------------------------------------------------------ embeddings
+
+    /// Newest messages without vectors from `model`.
+    pub fn unembedded(&self, model: &str, limit: usize) -> Result<Vec<MessageRow>> {
+        let c = self.c();
+        let mut st = c.prepare(&format!(
+            "SELECT {MSG_COLS} FROM messages WHERE NOT EXISTS (SELECT 1 FROM embedded e WHERE e.message = messages.id AND e.model = ?1)
+             ORDER BY date_ms DESC LIMIT ?2"
+        ))?;
+        let rows = st.query_map(params![model, limit as i64], msg_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// (messages with vectors from `model`, all messages).
+    pub fn embedding_counts(&self, model: &str) -> Result<(u64, u64)> {
+        let c = self.c();
+        let done: i64 = c.query_row("SELECT COUNT(*) FROM embedded WHERE model = ?1", params![model], |r| r.get(0))?;
+        let all: i64 = c.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))?;
+        Ok((done as u64, all as u64))
+    }
+
+    /// Replace a message's vectors (`(scale, int8 vector)` per chunk).
+    pub fn put_embeddings(&self, message: &str, model: &str, chunks: &[(f32, Vec<i8>)]) -> Result<()> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM embeddings WHERE message = ?1", params![message])?;
+        for (i, (scale, v)) in chunks.iter().enumerate() {
+            let bytes: Vec<u8> = v.iter().map(|x| *x as u8).collect();
+            tx.execute(
+                "INSERT INTO embeddings (message, chunk, model, scale, vec) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![message, i as i64, model, *scale as f64, bytes],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO embedded (message, model, chunks) VALUES (?1, ?2, ?3)
+             ON CONFLICT(message) DO UPDATE SET model = excluded.model, chunks = excluded.chunks",
+            params![message, model, chunks.len() as i64],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every stored vector of `model`: (message, scale, int8 vector).
+    pub fn all_embeddings(&self, model: &str) -> Result<Vec<(String, f32, Vec<i8>)>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT message, scale, vec FROM embeddings WHERE model = ?1 ORDER BY message, chunk")?;
+        let rows = st
+            .query_map(params![model], |r| {
+                let bytes: Vec<u8> = r.get(2)?;
+                Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)? as f32, bytes.into_iter().map(|b| b as i8).collect()))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Drop vectors of any other model (after switching the embedding model).
+    pub fn drop_embeddings_except(&self, model: &str) -> Result<u64> {
+        let c = self.c();
+        let n = c.execute("DELETE FROM embeddings WHERE model != ?1", params![model])?;
+        c.execute("DELETE FROM embedded WHERE model != ?1", params![model])?;
+        Ok(n as u64)
+    }
+
+    /// The model most stored vectors came from (to load the index at startup).
+    pub fn embedding_model(&self) -> Result<Option<String>> {
+        let c = self.c();
+        Ok(c.query_row("SELECT model FROM embedded GROUP BY model ORDER BY COUNT(*) DESC LIMIT 1", [], |r| r.get(0)).optional()?)
     }
 
     pub fn thread(&self, thread_id: &str) -> Result<Vec<MessageRow>> {

@@ -267,3 +267,63 @@ pub fn chat_model(req: &orbit_core::ChatRequest, tier_model: impl FnOnce() -> St
         None => (tier_model(), false),
     }
 }
+
+/// The internal `llm.embed` intent.
+pub fn llm_embed_def(adapter: &str, node: &str) -> IntentDef {
+    intent(
+        "llm.embed",
+        "Embed text",
+        "Embedding vectors from this node's embedding model, for semantic search.",
+        Permission::Read,
+        json!({
+            "type": "object",
+            "properties": {
+                "texts": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": orbit_core::EMBED_MAX_TEXTS},
+                "kind": {"enum": ["document", "query"], "default": "document"},
+            },
+            "required": ["texts"],
+        }),
+        json!({
+            "type": "object",
+            "properties": {
+                "model": {"type": "string"},
+                "dims": {"type": "integer"},
+                "vectors": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+            },
+            "required": ["model", "dims", "vectors"],
+        }),
+        adapter,
+        node,
+        true,
+    )
+}
+
+/// Parse and check `llm.embed` input.
+pub fn embed_request(input: Value) -> Result<orbit_core::EmbedRequest> {
+    let req: orbit_core::EmbedRequest =
+        serde_json::from_value(input).map_err(|e| OrbitError::invalid(format!("llm.embed: invalid input: {e}")))?;
+    if req.texts.is_empty() || req.texts.len() > orbit_core::EMBED_MAX_TEXTS {
+        return Err(OrbitError::invalid(format!("llm.embed: send 1 to {} texts", orbit_core::EMBED_MAX_TEXTS)));
+    }
+    if !matches!(req.kind.as_str(), "" | "document" | "query") {
+        return Err(OrbitError::invalid("llm.embed: kind must be document or query"));
+    }
+    Ok(req)
+}
+
+/// An embedding model by configured name: exact or without the publisher, else the first
+/// embedding model whose id contains it (`qwen3-embedding-0.6b` finds
+/// `text-embedding-qwen3-embedding-0.6b`).
+pub fn find_embedding_model<'a, M>(models: &'a [M], wanted: &str, id: impl Fn(&M) -> &str, is_embedding: impl Fn(&M) -> bool) -> Option<&'a M> {
+    let w = wanted.trim().to_ascii_lowercase();
+    if w.is_empty() {
+        return None;
+    }
+    let tail = |s: &str| s.rsplit('/').next().unwrap_or(s).to_ascii_lowercase();
+    let embeds: Vec<&M> = models.iter().filter(|m| is_embedding(m)).collect();
+    embeds
+        .iter()
+        .find(|m| id(m).eq_ignore_ascii_case(&w) || tail(id(m)) == tail(&w))
+        .or_else(|| embeds.iter().find(|m| id(m).to_ascii_lowercase().contains(&tail(&w))))
+        .copied()
+}

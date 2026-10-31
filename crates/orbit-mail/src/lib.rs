@@ -32,6 +32,8 @@ pub mod index;
 #[cfg(feature = "server")]
 pub mod mime;
 #[cfg(feature = "server")]
+pub mod semantic;
+#[cfg(feature = "server")]
 pub mod service;
 #[cfg(feature = "server")]
 pub mod sync;
