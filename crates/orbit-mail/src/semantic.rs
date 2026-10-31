@@ -207,9 +207,46 @@ impl VecIndex {
 
 // ---------------------------------------------------------------- chunks
 
-/// The message body without quoted replies, forwarded history and the signature.
+/// Bump when [`chunks`] changes what it produces: stored vectors of older versions are
+/// rebuilt (the version is part of the stored model key, see [`model_key`]).
+pub const CHUNKS_VERSION: u32 = 2;
+
+/// Key under which vectors are stored: embedding model + chunker version.
+pub fn model_key(model: &str) -> String { format!("{model}@{CHUNKS_VERSION}") }
+
+/// Newsletter noise that only costs tokens: invisible padding, leftover entities, URLs,
+/// CSS. Returns the line without it (empty when nothing readable is left).
+fn denoise(line: &str) -> String {
+    let t = line.trim();
+    // CSS from <style> blocks and inline style dumps.
+    if t.starts_with('@') || t.ends_with('{') || t == "}" || (t.contains('{') && t.contains('}') && t.contains(':')) || t.contains("!important") {
+        return String::new();
+    }
+    let mut s = t.to_string();
+    for (ent, rep) in [("&zwnj;", ""), ("&nbsp;", " "), ("&amp;", "&"), ("&quot;", "\""), ("&#39;", "'"), ("&lt;", "<"), ("&gt;", ">")] {
+        s = s.replace(ent, rep);
+    }
+    let words: Vec<&str> = s
+        .split_whitespace()
+        .filter(|w| {
+            let w = w.trim_matches(|c: char| "()<>[]\"'".contains(c));
+            !(w.starts_with("http://") || w.starts_with("https://") || w.starts_with("www.") || w.starts_with("mailto:"))
+        })
+        .collect();
+    words
+        .join(" ")
+        .chars()
+        .filter(|c| !matches!(c, '\u{00AD}' | '\u{034F}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The message body without quoted replies, forwarded history, the signature and
+/// newsletter noise (see [`denoise`]).
 pub fn clean_body(body: &str) -> String {
-    let mut out: Vec<&str> = vec![];
+    let mut out: Vec<String> = vec![];
     for line in body.lines() {
         let t = line.trim();
         let quote_header = (t.starts_with("On ") && t.ends_with("wrote:"))
@@ -223,10 +260,13 @@ pub fn clean_body(body: &str) -> String {
         if t.starts_with('>') {
             continue;
         }
-        if t.is_empty() && out.last().is_some_and(|l| l.is_empty()) {
+        let clean = denoise(t);
+        // Lines of pure noise (or punctuation left from it) are dropped like blank ones.
+        let clean = if clean.chars().any(|c| c.is_alphanumeric()) { clean } else { String::new() };
+        if clean.is_empty() && out.last().is_none_or(|l| l.is_empty()) {
             continue;
         }
-        out.push(t);
+        out.push(clean);
     }
     out.join("\n").trim().to_string()
 }
@@ -269,7 +309,8 @@ pub struct SemanticStatus {
     /// waiting (Local AI or its embedding model not available) | indexing | ready | error
     pub state: String,
     pub model: String,
-    /// Messages with vectors / all messages.
+    /// Messages with vectors / all messages. `model` is the embedding model (without the
+    /// chunker version).
     pub done: u64,
     pub total: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -336,7 +377,7 @@ pub async fn run(svc: Arc<Service>, sem: Arc<Semantic>) {
     loop {
         // Which model Local AI embeds with right now (a switch rebuilds the vectors).
         let model = match sem.embedder.embed(&["ping".to_string()], "document").await {
-            Ok((m, _)) => m,
+            Ok((m, _)) => model_key(&m),
             Err(e) => {
                 let state = if matches!(e, EmbedError::Unavailable(_)) { "waiting" } else { "error" };
                 sem.set(|st| {
@@ -394,7 +435,7 @@ async fn index_missing(svc: &Arc<Service>, sem: &Arc<Semantic>, model: &str) -> 
         })
         .await??;
         sem.set(|st| {
-            st.model = model.to_string();
+            st.model = model.rsplit_once('@').map(|m| m.0).unwrap_or(model).to_string();
             st.done = done;
             st.total = total;
             st.error = None;
@@ -407,7 +448,7 @@ async fn index_missing(svc: &Arc<Service>, sem: &Arc<Semantic>, model: &str) -> 
         let mut vectors = Vec::with_capacity(texts.len());
         for part in texts.chunks(orbit_core::EMBED_MAX_TEXTS) {
             let (got_model, v) = sem.embedder.embed(part, "document").await?;
-            if !got_model.is_empty() && got_model != model {
+            if !got_model.is_empty() && model_key(&got_model) != model {
                 anyhow::bail!(EmbedError::Unavailable(format!("embedding model changed to {got_model}")));
             }
             vectors.extend(v);
@@ -463,6 +504,11 @@ mod tests {
     use crate::mime::Addr;
 
     #[test]
+    fn model_keys_carry_the_chunker_version() {
+        assert_eq!(model_key("qwen"), format!("qwen@{CHUNKS_VERSION}"));
+    }
+
+    #[test]
     fn quantized_cosine() {
         let a = vec![1.0, 2.0, 3.0, 0.5];
         let (s, q) = quantize(&a);
@@ -492,6 +538,11 @@ mod tests {
         let reply = "Sounds good.\n\nOn Tue, 3 Jun 2025 at 10:00, Anna <a@x.de> wrote:\n> old text\n> more";
         assert_eq!(clean_body(reply), "Sounds good.");
         assert_eq!(clean_body("ok\n> quoted\nalso"), "ok\nalso");
+        // Newsletter noise.
+        let news = "body, table, td { font-family: Arial !important; }\n@media (prefers-color-scheme: dark){\n\
+                    Last Minute Deals fallen wie Blätter \u{200C} \u{200C} \u{034F} \u{00AD}\n\
+                    &zwnj;&nbsp;&zwnj;\nJetzt ansehen (https://www.coolblue.de/angebot?x=1) oder www.example.com\n\u{034F} \u{034F}";
+        assert_eq!(clean_body(news), "Last Minute Deals fallen wie Blätter\n\nJetzt ansehen oder");
 
         let m = MessageRow {
             subject: "Mietkaution".into(),

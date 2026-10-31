@@ -501,7 +501,7 @@ impl Service {
             }
             Err(_) => return None,
         };
-        if got != model {
+        if crate::semantic::model_key(&got) != model {
             return None;
         }
         let cands = sem.index.read().unwrap().search(&v[0], SEMANTIC_CANDIDATES);
