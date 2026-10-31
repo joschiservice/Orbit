@@ -183,6 +183,10 @@ pub fn parse_age(s: &str) -> Option<i64> {
 
 fn term_for(field: Option<&str>, value: &str, quoted: bool, now_ms: i64) -> Result<Node, QueryError> {
     let v = value.trim().to_string();
+    // `*` (models write it for "all mail") matches everything: newest first.
+    if field.is_none() && !quoted && !v.is_empty() && v.chars().all(|c| c == '*') {
+        return Ok(Node::And(vec![]));
+    }
     let t = match field {
         None => {
             if quoted {
@@ -470,6 +474,9 @@ mod tests {
         assert_eq!(p("hello world"), Node::And(vec![t(Term::Text("hello".into())), t(Term::Text("world".into()))]));
         assert_eq!(p("\"tax return\" 2024"), Node::And(vec![t(Term::Phrase("tax return".into())), t(Term::Text("2024".into()))]));
         assert!(p("").is_empty());
+        assert!(p("*").is_empty());
+        assert_eq!(p("* from:anna"), t(Term::From("anna".into())));
+        assert_eq!(p("\"*\""), t(Term::Phrase("*".into())));
         assert!(parse_at("\"open", NOW).is_err());
     }
 

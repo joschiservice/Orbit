@@ -709,6 +709,9 @@ mod tests {
         // Without free text: newest first.
         let r = ix.search(&parse_at("label:inbox OR label:sent", NOW).unwrap(), &opts).unwrap();
         assert_eq!(r.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), vec!["b", "a"]);
+        // `*`: everything, newest first.
+        let r = ix.search(&parse_at("*", NOW).unwrap(), &opts).unwrap();
+        assert_eq!((r.total, r.hits.first().map(|h| h.id.as_str())), (2, Some("b")));
         // Offset.
         let r = ix.search(&parse_at("", NOW).unwrap(), &SearchOpts { offset: 1, ..opts.clone() }).unwrap();
         assert_eq!(r.hits.len(), 1);

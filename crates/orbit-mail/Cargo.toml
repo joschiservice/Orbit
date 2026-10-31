@@ -25,6 +25,7 @@ server = [
     "dep:zstd",
     "dep:axum",
     "dep:mail-parser",
+    "dep:encoding_rs",
     "dep:pdf-extract",
     "dep:whatlang",
     "dep:clap",
@@ -57,7 +58,8 @@ tantivy = { version = "0.27", optional = true }
 rusqlite = { workspace = true, optional = true }
 zstd = { version = "0.13", optional = true }
 axum = { version = "0.8", optional = true }
-mail-parser = { version = "0.11", optional = true }
+mail-parser = { version = "0.11", optional = true, features = ["full_encoding"] }
+encoding_rs = { version = "0.8", optional = true }
 pdf-extract = { version = "0.12", optional = true }
 whatlang = { version = "0.18", optional = true }
 clap = { workspace = true, optional = true }

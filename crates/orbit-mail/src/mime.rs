@@ -74,11 +74,24 @@ fn addrs(list: Option<&mail_parser::Address<'_>>) -> Vec<Addr> {
     let Some(list) = list else { return vec![] };
     list.iter()
         .map(|m| Addr {
-            name: m.name().unwrap_or_default().trim().to_string(),
+            name: header_text(m.name().unwrap_or_default()),
             address: m.address().unwrap_or_default().trim().to_lowercase(),
         })
         .filter(|a| !a.name.is_empty() || !a.address.is_empty())
         .collect()
+}
+
+/// A decoded header value, trimmed. Some (mostly Japanese) senders put raw 7-bit
+/// ISO-2022-JP in headers instead of encoded words; those escape sequences are decoded here.
+fn header_text(s: &str) -> String {
+    let s = s.trim();
+    if s.contains("\x1b$B") || s.contains("\x1b$@") || s.contains("\x1b(J") {
+        let (text, _, had_errors) = encoding_rs::ISO_2022_JP.decode(s.as_bytes());
+        if !had_errors {
+            return text.trim().to_string();
+        }
+    }
+    s.to_string()
 }
 
 fn strip_id(s: &str) -> String {
@@ -202,7 +215,7 @@ pub fn parse(raw: &[u8]) -> ParsedMail {
         message_id: m.message_id().map(strip_id).filter(|s| !s.is_empty()),
         in_reply_to: id_list(m.in_reply_to()),
         references: id_list(m.references()),
-        subject: m.subject().unwrap_or_default().trim().to_string(),
+        subject: header_text(m.subject().unwrap_or_default()),
         from: addrs(m.from()).into_iter().next().unwrap_or_default(),
         to: addrs(m.to()),
         cc: addrs(m.cc()),
@@ -355,6 +368,22 @@ mod tests {
 
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    #[test]
+    fn japanese_charsets() {
+        // Raw ISO-2022-JP in the Subject (no encoded word), an encoded-word sender name
+        // and an ISO-2022-JP body.
+        let raw = b"From: =?ISO-2022-JP?B?GyRCRWw1fhsoQg==?= <shop@example.jp>\r\n\
+Subject: \x1b$BCmJ8\x1b(B\r\n\
+Content-Type: text/plain; charset=ISO-2022-JP\r\n\
+\r\n\
+\x1b$B$*CN$i$;\x1b(B\r\n";
+        let m = parse(raw);
+        assert_eq!(m.subject, "\u{6CE8}\u{6587}");
+        assert_eq!(m.from.name, "\u{6771}\u{4EAC}");
+        assert_eq!(m.text, "\u{304A}\u{77E5}\u{3089}\u{305B}");
+        assert_eq!(header_text("  plain  "), "plain");
     }
 
     #[test]

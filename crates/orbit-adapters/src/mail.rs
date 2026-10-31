@@ -512,7 +512,7 @@ fn received_schema() -> Value {
     })
 }
 
-const QUERY_HELP: &str = "Gmail-like syntax: words (all must match, stemmed German/English, typo-tolerant), \"exact phrase\", from:, to:, cc:, subject:, label:/in:, account:, has:attachment, filename:, before:/after: YYYY/MM/DD, newer_than:/older_than: 7d|2w|3m|1y, -exclude, a OR b.";
+const QUERY_HELP: &str = "Gmail-like syntax: words (all must match, stemmed German/English, typo-tolerant), \"exact phrase\", from:, to:, cc:, subject:, label:/in:, account:, has:attachment, filename:, before:/after: YYYY/MM/DD, newer_than:/older_than: 7d|2w|3m|1y, -exclude, a OR b. `*` alone matches all mail; queries without words return newest first (\"most recent mail\" = `*` with a small limit).";
 
 impl MailAdapter {
     fn defs(&self) -> Vec<IntentDef> {
