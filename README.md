@@ -30,6 +30,11 @@ Both machines need Tailscale up (`tailscale ip -4` must work). Orbit listens on 
 deploy/install.sh            # or see "Linux build" below for the VPS
 ```
 
+**Updating** a node later: `deploy/update.sh` builds, installs the binaries that changed and
+restarts the services that run them (`orbit-mail`, `orbit-agent`). `--pull` runs
+`git pull --ff-only` first; `deploy/update.sh --host vps` does that over ssh in the VPS's
+checkout (`REMOTE_REPO`, default `~/Orbit`).
+
 **1. The Mac is the first node** (it holds `owner.key`; back that file up).
 To make the VPS the anchor instead, drop `--anchor` here and pass it to `join` in step 2.
 
@@ -339,7 +344,7 @@ crates/
   orbit-cli         the `orbit` binary
   orbit-ffi         UniFFI bindings for the Apple app
 apple/              Swift app (macOS, iOS, widget, share extension)
-deploy/             compose, systemd, launchd, install.sh
+deploy/             compose, systemd, launchd, install.sh, update.sh
 docs/ARCHITECTURE.md  the contract between crates and clients
 ```
 
