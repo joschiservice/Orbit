@@ -215,6 +215,69 @@ pub struct ChatRequest {
     pub json_schema: Option<serde_json::Value>,
     /// Images as data URLs for multimodal work-tier reads.
     pub images: Vec<String>,
+    /// When set, the serving adapter streams and emits [`LLM_PROGRESS`] events
+    /// ([`LlmProgress`]) carrying this id while it works.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_id: Option<String>,
+}
+
+/// Event emitted while a streamed `llm.chat` runs.
+pub const LLM_PROGRESS: &str = "llm.progress";
+
+/// Payload of [`LLM_PROGRESS`]. Throttled; every stage change is sent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LlmProgress {
+    pub stream_id: String,
+    /// "loading" (model being loaded) | "reading" (prompt processing, before the first
+    /// token) | "thinking" (reasoning tokens) | "writing" (reply tokens)
+    pub stage: String,
+    pub model: String,
+    /// Reply so far (reasoning removed).
+    pub text: String,
+    /// The last few hundred chars of reasoning, while thinking.
+    pub reasoning: String,
+    /// Load progress 0..1 when known.
+    pub progress: Option<f32>,
+}
+
+/// The string value of `"key"` in a JSON object that is still being written: the
+/// decoded characters so far, or `None` before the key's string has started.
+pub fn partial_json_string(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let mut from = 0;
+    while let Some(i) = text[from..].find(&needle) {
+        let rest = text[from + i + needle.len()..].trim_start();
+        from += i + needle.len();
+        let Some(rest) = rest.strip_prefix(':') else { continue };
+        let rest = rest.trim_start().strip_prefix('"')?;
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => return Some(out),
+                '\\' => match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some('r') => {}
+                    Some('u') => {
+                        let hex: String = chars.by_ref().take(4).collect();
+                        if hex.len() < 4 {
+                            break;
+                        }
+                        if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                            out.push(ch);
+                        }
+                    }
+                    Some(other) => out.push(other),
+                    None => break,
+                },
+                c => out.push(c),
+            }
+        }
+        return Some(out);
+    }
+    None
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -256,4 +319,21 @@ pub trait PermissionGate: Send + Sync {
     async fn authorize(&self, ctx: &IntentCtx, def: &IntentDef, input: &serde_json::Value) -> Result<()>;
     /// Append to the audit log (called for automated callers and all write/destructive calls).
     async fn record(&self, ctx: &IntentCtx, def: &IntentDef, input: &serde_json::Value, outcome: &Result<serde_json::Value>);
+}
+
+#[cfg(test)]
+mod partial_json_tests {
+    use super::partial_json_string as p;
+
+    #[test]
+    fn partial_strings() {
+        assert_eq!(p(r#"{"kind":"answer_directly","answer":"Hi th"#, "answer").as_deref(), Some("Hi th"));
+        assert_eq!(p(r#"{"answer": "a\"b\nc\u00e9", "x":1}"#, "answer").as_deref(), Some("a\"b\nc\u{e9}"));
+        assert_eq!(p(r#"{"answer":"ends with \"#, "answer").as_deref(), Some("ends with "));
+        assert_eq!(p(r#"{"answer":"\u00"#, "answer").as_deref(), Some(""));
+        assert_eq!(p(r#"{"kind":"one_off","answer"#, "answer"), None);
+        assert_eq!(p(r#"{"answer": null}"#, "answer"), None);
+        // A key name inside another value does not count.
+        assert_eq!(p(r#"{"why":"\"answer\" later","answer":"yes"}"#, "answer").as_deref(), Some("yes"));
+    }
 }

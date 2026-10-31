@@ -229,6 +229,10 @@ impl LmStudioAdapter {
         let info = find_model(&models, &configured).cloned().ok_or_else(|| {
             OrbitError::unavailable(format!("llm.chat: model {configured} ({tier:?} tier) is not downloaded in LM Studio"))
         })?;
+        let progress = req.stream_id.as_deref().map(|id| common::Progress::new(self.ctx.events.clone(), &self.ctx.node_name, id, &info.id));
+        if let Some(p) = &progress {
+            p.set_stage(if info.loaded { "reading" } else { "loading" });
+        }
         let cfg = (self.ctx.config_snapshot)();
         let ttl = match tier {
             Tier::Work => Some(cfg.models.work_idle_unload_secs).filter(|t| *t > 0),
@@ -244,36 +248,120 @@ impl LmStudioAdapter {
         };
         let body = build_chat_body(&req, &info.id, ttl)?;
         let start = Instant::now();
+        let out = match &progress {
+            Some(p) => {
+                // The work tier loads just in time inside the request: watch for the end of
+                // the load to switch "loading" to "reading".
+                let _watch = (p.stage() == "loading").then(|| self.watch_load(p.clone(), info.id.clone()));
+                if tier == Tier::Quick {
+                    p.set_stage("reading");
+                }
+                self.chat_streamed(body, p).await?
+            }
+            None => self.chat_once(body).await?,
+        };
+        let out = ChatResponse {
+            model: if out.model.is_empty() { info.id.clone() } else { out.model },
+            tier: Some(tier),
+            duration_ms: start.elapsed().as_millis() as u64,
+            ..out
+        };
+        tracing::info!(
+            model = %out.model, ?tier, duration_ms = out.duration_ms, prompt_tokens = out.prompt_tokens,
+            completion_tokens = out.completion_tokens, streamed = progress.is_some(), "llm.chat"
+        );
+        Ok(out)
+    }
+
+    async fn post_chat(&self, body: &Value) -> Result<reqwest::Response> {
         let resp = self
             .req(&self.chat_http, reqwest::Method::POST, "/v1/chat/completions")
-            .json(&body)
+            .json(body)
             .send()
             .await
             .map_err(|e| map_reqwest("lmstudio", e))?;
-        let v = json_response("lmstudio", resp).await.map_err(|e| match e.code {
-            ErrorCode::NotFound => OrbitError::unavailable(e.message),
-            _ => e,
-        })?;
-        let duration_ms = start.elapsed().as_millis() as u64;
+        if resp.status().is_success() {
+            return Ok(resp);
+        }
+        let err = json_response("lmstudio", resp).await.err().unwrap_or_else(|| OrbitError::internal("lmstudio: request failed"));
+        Err(chat_error(err))
+    }
+
+    async fn chat_once(&self, body: Value) -> Result<ChatResponse> {
+        let resp = self.post_chat(&body).await?;
+        let v = json_response("lmstudio", resp).await.map_err(chat_error)?;
         let msg = v.pointer("/choices/0/message").ok_or_else(|| OrbitError::internal("lmstudio: response has no choices"))?;
         let content = match msg.get("content") {
             Some(Value::String(s)) => s.clone(),
             Some(Value::Array(parts)) => parts.iter().filter_map(|p| p.get("text").and_then(|t| t.as_str())).collect::<Vec<_>>().join(""),
             _ => String::new(),
         };
-        let out = ChatResponse {
+        Ok(ChatResponse {
             content: strip_think(&content),
-            model: v.get("model").and_then(|m| m.as_str()).unwrap_or(&info.id).to_string(),
-            tier: Some(tier),
+            model: v.get("model").and_then(|m| m.as_str()).unwrap_or_default().to_string(),
             prompt_tokens: v.pointer("/usage/prompt_tokens").and_then(|t| t.as_u64()).unwrap_or(0) as u32,
             completion_tokens: v.pointer("/usage/completion_tokens").and_then(|t| t.as_u64()).unwrap_or(0) as u32,
-            duration_ms,
+            ..Default::default()
+        })
+    }
+
+    /// Server-sent events from `/v1/chat/completions` with `stream: true`.
+    async fn chat_streamed(&self, mut body: Value, progress: &common::Progress) -> Result<ChatResponse> {
+        body["stream"] = json!(true);
+        body["stream_options"] = json!({"include_usage": true});
+        let mut resp = self.post_chat(&body).await?;
+        let mut acc = StreamAcc::default();
+        let mut buf: Vec<u8> = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| map_reqwest("lmstudio", e))? {
+            buf.extend_from_slice(&chunk);
+            while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=nl).collect();
+                if acc.line(&String::from_utf8_lossy(&line))? {
+                    progress.tokens(&acc.visible(), &acc.reasoning());
+                }
+            }
+            if acc.done {
+                break;
+            }
+        }
+        if !buf.is_empty() && acc.line(&String::from_utf8_lossy(&buf))? {
+            progress.tokens(&acc.visible(), &acc.reasoning());
+        }
+        Ok(ChatResponse {
+            content: strip_think(&acc.content),
+            model: acc.model.clone(),
+            prompt_tokens: acc.prompt_tokens,
+            completion_tokens: if acc.completion_tokens > 0 { acc.completion_tokens } else { acc.deltas },
+            ..Default::default()
+        })
+    }
+
+    /// Poll the model list until `model` is loaded, then move "loading" to "reading".
+    fn watch_load(&self, progress: common::Progress, model: String) -> common::AbortOnDrop {
+        let this = LmStudioAdapter {
+            ctx: self.ctx.clone(),
+            base: self.base.clone(),
+            token_secret: self.token_secret.clone(),
+            lms_path: self.lms_path.clone(),
+            http: self.http.clone(),
+            chat_http: self.chat_http.clone(),
         };
-        tracing::info!(
-            model = %out.model, ?tier, duration_ms, prompt_tokens = out.prompt_tokens,
-            completion_tokens = out.completion_tokens, "llm.chat"
-        );
-        Ok(out)
+        common::AbortOnDrop(tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(700)).await;
+                if progress.stage() != "loading" {
+                    return;
+                }
+                if let Ok(models) = this.models().await {
+                    if find_model(&models, &model).is_some_and(|m| m.loaded) {
+                        if progress.stage() == "loading" {
+                            progress.set_stage("reading");
+                        }
+                        return;
+                    }
+                }
+            }
+        }))
     }
 
     async fn status(&self) -> Value {
@@ -432,6 +520,7 @@ impl LmStudioAdapter {
                         "max_tokens": {"type": ["integer", "null"], "minimum": 1},
                         "json_schema": {"type": ["object", "null"], "description": "JSON Schema for structured output"},
                         "images": {"type": "array", "items": {"type": "string", "pattern": "^(data:image/|https?://)"}, "description": "Image data URLs attached to the last user message"},
+                        "stream_id": {"type": ["string", "null"], "description": "Stream the reply and emit llm.progress events with this id"},
                     },
                     "required": ["messages"],
                 }),
@@ -463,6 +552,77 @@ impl LmStudioAdapter {
                 true,
             ),
         ]
+    }
+}
+
+/// A failed chat request: a missing model means the tier is unavailable (retry later).
+fn chat_error(e: OrbitError) -> OrbitError {
+    match e.code {
+        ErrorCode::NotFound => OrbitError::unavailable(e.message),
+        _ => e,
+    }
+}
+
+/// Accumulates an OpenAI-style SSE chat stream.
+#[derive(Debug, Default)]
+pub struct StreamAcc {
+    pub content: String,
+    /// `reasoning_content` deltas (models whose template separates reasoning).
+    pub reasoning_field: String,
+    pub model: String,
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+    pub deltas: u32,
+    pub done: bool,
+}
+
+impl StreamAcc {
+    /// Feed one SSE line; true when text or reasoning grew.
+    pub fn line(&mut self, line: &str) -> Result<bool> {
+        let Some(data) = line.trim().strip_prefix("data:") else { return Ok(false) };
+        let data = data.trim();
+        if data == "[DONE]" {
+            self.done = true;
+            return Ok(false);
+        }
+        let Ok(v) = serde_json::from_str::<Value>(data) else { return Ok(false) };
+        if let Some(err) = v.get("error") {
+            let msg = err.get("message").and_then(|m| m.as_str()).map(String::from).unwrap_or_else(|| err.to_string());
+            return Err(OrbitError::internal(format!("lmstudio: {msg}")));
+        }
+        if let Some(m) = v.get("model").and_then(|m| m.as_str()) {
+            self.model = m.into();
+        }
+        if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
+            self.prompt_tokens = u.get("prompt_tokens").and_then(|t| t.as_u64()).unwrap_or(0) as u32;
+            self.completion_tokens = u.get("completion_tokens").and_then(|t| t.as_u64()).unwrap_or(0) as u32;
+        }
+        let Some(delta) = v.pointer("/choices/0/delta") else { return Ok(false) };
+        let mut grew = false;
+        for (key, target) in [("reasoning_content", &mut self.reasoning_field), ("content", &mut self.content)] {
+            if let Some(t) = delta.get(key).and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
+                target.push_str(t);
+                grew = true;
+            }
+        }
+        if grew {
+            self.deltas += 1;
+        }
+        Ok(grew)
+    }
+
+    /// The reply so far without reasoning (an unterminated `<think>` hides the rest).
+    pub fn visible(&self) -> String { strip_think(&self.content) }
+
+    /// Reasoning so far: the separate field, or an inline `<think>` block still open.
+    pub fn reasoning(&self) -> String {
+        let mut r = self.reasoning_field.clone();
+        if let Some(open) = self.content.rfind("<think>") {
+            if !self.content[open..].contains("</think>") {
+                r.push_str(&self.content[open + "<think>".len()..]);
+            }
+        }
+        r
     }
 }
 

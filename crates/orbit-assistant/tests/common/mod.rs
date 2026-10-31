@@ -107,6 +107,10 @@ pub struct FakeInvoker {
     gate: Mutex<Option<Arc<dyn PermissionGate>>>,
     /// Receives `orbit.notify` (the anchor's Notifier).
     pub notifier: Arc<LogNotifier>,
+    /// Where streamed llm.chat calls emit `llm.progress` (the harness's bus).
+    pub bus: Mutex<Option<EventBus>>,
+    /// Streamed llm.chat calls stop before the end of the reply and never finish.
+    pub llm_hang: AtomicBool,
 }
 
 pub fn def(name: &str, perm: Permission, desc: &str, input: Value) -> IntentDef {
@@ -159,6 +163,8 @@ impl FakeInvoker {
             calls: Mutex::new(vec![]),
             gate: Mutex::new(None),
             notifier: Arc::new(LogNotifier::new(100)),
+            bus: Mutex::new(None),
+            llm_hang: AtomicBool::new(false),
         })
     }
 
@@ -189,6 +195,21 @@ impl IntentInvoker for FakeInvoker {
                 return Err(OrbitError::unavailable("no node serves this tier"));
             }
             let next = self.llm.lock().unwrap().pop_front();
+            let bus = self.bus.lock().unwrap().clone();
+            if let (Some(sid), Some(bus), Some(Value::String(content))) = (&req.stream_id, bus, &next) {
+                let emit = |stage: &str, text: &str| {
+                    let p = orbit_core::LlmProgress { stream_id: sid.clone(), stage: stage.into(), model: "org/fake-model".into(), text: text.into(), ..Default::default() };
+                    bus.emit(orbit_core::Event::new(orbit_core::LLM_PROGRESS, "mac", serde_json::to_value(p).unwrap()));
+                };
+                emit("loading", "");
+                emit("reading", "");
+                // Most of the reply: the answer is still open.
+                let most: String = content.chars().take(content.chars().count().saturating_sub(12)).collect();
+                emit("writing", &most);
+                if self.llm_hang.load(Ordering::SeqCst) {
+                    std::future::pending::<()>().await;
+                }
+            }
             return match next {
                 Some(Value::String(content)) => Ok(serde_json::to_value(ChatResponse { content, model: "fake".into(), tier: req.tier, ..Default::default() })?),
                 _ => Err(OrbitError::unavailable("no scripted llm reply")),
@@ -268,6 +289,7 @@ pub fn harness_with(cfg: OrbitConfig) -> Harness {
     .unwrap();
     // Same order as the agent: gate → router(gate) → set_invoker(router).
     inv.set_gate(rt.gate());
+    *inv.bus.lock().unwrap() = Some(events.clone());
     assert!(rt.set_invoker(inv.clone()));
     Harness { rt, inv, cfg, clock, approval_push, events }
 }

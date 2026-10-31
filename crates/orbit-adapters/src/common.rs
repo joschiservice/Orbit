@@ -176,3 +176,61 @@ mod tests {
         assert_eq!(map_status("x", reqwest::StatusCode::BAD_GATEWAY, "").code, ErrorCode::Unavailable);
     }
 }
+
+/// Emits throttled [`orbit_core::LLM_PROGRESS`] events for one streamed `llm.chat`.
+/// Stage changes go out at once; text updates at most every [`Progress::INTERVAL`].
+#[derive(Clone)]
+pub struct Progress {
+    inner: std::sync::Arc<std::sync::Mutex<ProgressInner>>,
+}
+
+struct ProgressInner {
+    events: orbit_core::EventBus,
+    node: String,
+    data: orbit_core::LlmProgress,
+    last: Option<std::time::Instant>,
+}
+
+impl Progress {
+    pub const INTERVAL: std::time::Duration = std::time::Duration::from_millis(150);
+    const REASONING_TAIL: usize = 400;
+
+    pub fn new(events: orbit_core::EventBus, node: &str, stream_id: &str, model: &str) -> Self {
+        let data = orbit_core::LlmProgress { stream_id: stream_id.into(), model: model.into(), ..Default::default() };
+        Progress { inner: std::sync::Arc::new(std::sync::Mutex::new(ProgressInner { events: events.clone(), node: node.into(), data, last: None })) }
+    }
+
+    pub fn stage(&self) -> String { self.inner.lock().unwrap().data.stage.clone() }
+
+    /// Move to `stage` (emits right away when it changes).
+    pub fn set_stage(&self, stage: &str) { self.update(|d| d.stage = stage.into()) }
+
+    /// Reply text and reasoning so far; the stage follows from what is arriving.
+    pub fn tokens(&self, text: &str, reasoning: &str) {
+        self.update(|d| {
+            d.stage = if text.trim().is_empty() && !reasoning.is_empty() { "thinking" } else { "writing" }.into();
+            d.text = text.into();
+            let skip = reasoning.chars().count().saturating_sub(Self::REASONING_TAIL);
+            d.reasoning = reasoning.chars().skip(skip).collect();
+        })
+    }
+
+    fn update(&self, f: impl FnOnce(&mut orbit_core::LlmProgress)) {
+        let mut g = self.inner.lock().unwrap();
+        let before = g.data.stage.clone();
+        f(&mut g.data);
+        let due = g.last.is_none_or(|t| t.elapsed() >= Self::INTERVAL);
+        if g.data.stage != before || due {
+            g.last = Some(std::time::Instant::now());
+            let payload = serde_json::to_value(&g.data).unwrap_or_default();
+            g.events.emit(orbit_core::Event::new(orbit_core::LLM_PROGRESS, g.node.clone(), payload));
+        }
+    }
+}
+
+/// Aborts a background task when dropped (e.g. when the request it watches is cancelled).
+pub struct AbortOnDrop(pub tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) { self.0.abort() }
+}

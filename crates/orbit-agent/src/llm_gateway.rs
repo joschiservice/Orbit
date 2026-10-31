@@ -167,6 +167,7 @@ pub(crate) fn to_chat_request(body: &Value, work_model: &str) -> Result<ChatRequ
         max_tokens: body["max_completion_tokens"].as_u64().or(body["max_tokens"].as_u64()).map(|t| t as u32),
         json_schema,
         images,
+        stream_id: None,
     })
 }
 

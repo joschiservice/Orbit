@@ -37,6 +37,18 @@ impl Llm {
 
     /// Plain chat. `Unavailable` means the tier has no online model (retry later).
     pub async fn chat(&self, tier: Tier, messages: Vec<ChatMessage>, json_schema: Option<serde_json::Value>, max_tokens: Option<u32>) -> Result<ChatResponse> {
+        self.chat_streamed(tier, messages, json_schema, max_tokens, None).await
+    }
+
+    /// [`Llm::chat`]; with a `stream_id` the serving adapter emits `llm.progress` events.
+    pub async fn chat_streamed(
+        &self,
+        tier: Tier,
+        messages: Vec<ChatMessage>,
+        json_schema: Option<serde_json::Value>,
+        max_tokens: Option<u32>,
+        stream_id: Option<String>,
+    ) -> Result<ChatResponse> {
         let req = ChatRequest {
             tier: Some(tier),
             messages,
@@ -44,6 +56,7 @@ impl Llm {
             max_tokens,
             json_schema,
             images: vec![],
+            stream_id,
         };
         let out = self.invoker.get()?.invoke(IntentCtx::system(), "llm.chat", serde_json::to_value(&req)?).await?;
         serde_json::from_value(out).map_err(|e| OrbitError::internal(format!("bad llm.chat response: {e}")))
@@ -58,10 +71,21 @@ impl Llm {
     }
 
     /// Structured output over a full transcript. One repair retry on invalid JSON.
-    pub async fn chat_json_messages<T: DeserializeOwned>(&self, tier: Tier, mut messages: Vec<ChatMessage>, schema: &serde_json::Value) -> Result<JsonReply<T>> {
+    pub async fn chat_json_messages<T: DeserializeOwned>(&self, tier: Tier, messages: Vec<ChatMessage>, schema: &serde_json::Value) -> Result<JsonReply<T>> {
+        self.chat_json_streamed(tier, messages, schema, None).await
+    }
+
+    /// [`Llm::chat_json_messages`], streamed under `stream_id` when given.
+    pub async fn chat_json_streamed<T: DeserializeOwned>(
+        &self,
+        tier: Tier,
+        mut messages: Vec<ChatMessage>,
+        schema: &serde_json::Value,
+        stream_id: Option<String>,
+    ) -> Result<JsonReply<T>> {
         let mut last_err = String::new();
         for attempt in 0..2 {
-            let resp = self.chat(tier, messages.clone(), Some(schema.clone()), Some(4096)).await?;
+            let resp = self.chat_streamed(tier, messages.clone(), Some(schema.clone()), Some(4096), stream_id.clone()).await?;
             match parse_structured::<T>(&resp.content, schema) {
                 Ok(value) => return Ok(JsonReply { value, tier, raw: resp.content }),
                 Err(err) => {

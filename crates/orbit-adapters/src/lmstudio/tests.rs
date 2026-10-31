@@ -72,6 +72,7 @@ fn chat_body_shape() {
         max_tokens: Some(256),
         json_schema: Some(json!({"title": "Price check", "type": "object", "properties": {"price": {"type": "number"}}})),
         images: vec!["data:image/png;base64,AAAA".into()],
+        stream_id: None,
     };
     let b = build_chat_body(&req, "qwen/qwen-work", Some(600)).unwrap();
     assert_eq!(b["model"], "qwen/qwen-work");
@@ -276,4 +277,71 @@ fn defs() {
     assert_eq!(get("lmstudio.load_model").permission, Permission::Write);
     assert_eq!(get("lmstudio.unload_model").permission, Permission::Write);
     assert_eq!(get("lmstudio.list_models").permission, Permission::Read);
+}
+
+fn sse(chunks: &[Value]) -> String {
+    let mut out: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
+    out.push_str("data: [DONE]\n\n");
+    out
+}
+
+fn delta(key: &str, text: &str) -> Value {
+    json!({"model": "gemma-quick", "choices": [{"index": 0, "delta": {key: text}, "finish_reason": null}]})
+}
+
+#[test]
+fn stream_accumulator() {
+    let mut acc = StreamAcc::default();
+    assert!(acc.line(&format!("data: {}", delta("reasoning_content", "hmm"))).unwrap());
+    assert_eq!((acc.visible(), acc.reasoning()), (String::new(), "hmm".into()));
+    assert!(acc.line(&format!("data: {}", delta("content", "{\"answer\":\"Hi"))).unwrap());
+    assert!(!acc.line(": keep-alive").unwrap());
+    assert!(!acc.line("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":4}}").unwrap());
+    assert_eq!((acc.prompt_tokens, acc.completion_tokens, acc.deltas), (9, 4, 2));
+    assert!(!acc.line("data: [DONE]").unwrap());
+    assert!(acc.done);
+    // Inline <think> while still open counts as reasoning, not text.
+    let mut inline = StreamAcc::default();
+    inline.line(&format!("data: {}", delta("content", "<think>plan"))).unwrap();
+    assert_eq!((inline.visible(), inline.reasoning()), (String::new(), "plan".into()));
+    assert!(StreamAcc::default().line("data: {\"error\":{\"message\":\"Model unloaded\"}}").unwrap_err().message.contains("Model unloaded"));
+}
+
+#[tokio::test]
+async fn streamed_chat_emits_progress() {
+    let server = MockServer::start().await;
+    mount_models(&server, true).await;
+    let body = sse(&[
+        delta("reasoning_content", "Think"),
+        delta("content", "{\"answer\":"),
+        delta("content", "\"Hello\"}"),
+        json!({"choices": [], "usage": {"prompt_tokens": 30, "completion_tokens": 3}}),
+    ]);
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/event-stream").set_body_string(body))
+        .mount(&server)
+        .await;
+    let a = build(&server.uri(), json!({}));
+    let mut rx = a.ctx.events.subscribe();
+    let out = a
+        .invoke(&IntentCtx::system(), "llm.chat", json!({"messages": [{"role": "user", "content": "hi"}], "stream_id": "s1"}))
+        .await
+        .unwrap();
+    let resp: ChatResponse = serde_json::from_value(out).unwrap();
+    assert_eq!(resp.content, "{\"answer\":\"Hello\"}");
+    assert_eq!((resp.prompt_tokens, resp.completion_tokens), (30, 3));
+    let sent = chat_bodies(&server.received_requests().await.unwrap());
+    assert_eq!((sent[0]["stream"].as_bool(), sent[0].get("stream_id")), (Some(true), None));
+
+    let mut stages = vec![];
+    while let Ok(ev) = rx.try_recv() {
+        assert_eq!(ev.name, orbit_core::LLM_PROGRESS);
+        let p: orbit_core::LlmProgress = serde_json::from_value(ev.payload).unwrap();
+        assert_eq!((p.stream_id.as_str(), p.model.as_str()), ("s1", "gemma-quick"));
+        if stages.last() != Some(&p.stage) {
+            stages.push(p.stage);
+        }
+    }
+    assert_eq!(stages, ["reading", "thinking", "writing"]);
 }

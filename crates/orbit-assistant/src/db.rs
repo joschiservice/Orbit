@@ -293,6 +293,14 @@ impl Db {
         }
     }
 
+    pub async fn delete_conversation(&self, id: &str) -> Result<bool> {
+        let id = id.to_string();
+        self.store
+            .with(move |c| Ok(c.execute("DELETE FROM assistant_conversations WHERE id=?1", [id])? > 0))
+            .await
+            .map_err(db_err)
+    }
+
     pub async fn list_conversations(&self, limit: usize) -> Result<Vec<Conversation>> {
         let rows: Vec<String> = self
             .store

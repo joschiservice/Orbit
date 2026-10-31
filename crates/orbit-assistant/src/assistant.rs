@@ -3,15 +3,17 @@
 
 use crate::clock::Clock;
 use crate::db::Db;
-use crate::llm::{is_unavailable, InvokerCell, Llm};
+use crate::llm::{is_unavailable, InvokerCell, JsonReply, Llm};
 use crate::prompts;
 use crate::scheduler::parse_cron;
 use orbit_core::{
-    glob_match, Action, Caller, ChatItem, ChatMessage, Check, Conversation, DeviceId, End, ErrorCode, Event, EventBus, EventDef,
-    FuzzyCheck, IntentCtx, IntentDef, Link, OrbitError, Permission, Result, TaskSpec, TaskState, Tier, Trigger,
+    glob_match, partial_json_string, Action, Caller, ChatItem, ChatMessage, Check, Conversation, DeviceId, End, ErrorCode, Event,
+    EventBus, EventDef, FuzzyCheck, IntentCtx, IntentDef, Link, LlmProgress, OrbitError, Permission, Result, TaskSpec, TaskState,
+    Tier, Trigger, LLM_PROGRESS,
 };
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -91,6 +93,44 @@ struct DocAnswer {
     links: Vec<Link>,
 }
 
+/// What a model call is for: its status label and where its reply text is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Purpose {
+    Route,
+    Step,
+    Docs,
+    Task,
+}
+
+impl Purpose {
+    fn label(self) -> &'static str {
+        match self {
+            Purpose::Route => "Understanding your request",
+            Purpose::Step => "Choosing the next step",
+            Purpose::Docs => "Writing the answer",
+            Purpose::Task => "Drafting the task",
+        }
+    }
+
+    /// The user-facing answer inside a reply that is still being written, once the
+    /// model has committed to answering (rather than routing or calling an intent).
+    fn answer(self, raw: &str) -> Option<String> {
+        let answering = match self {
+            Purpose::Route => raw.contains("\"answer_directly\""),
+            Purpose::Step => raw.contains("\"final\""),
+            Purpose::Docs => true,
+            Purpose::Task => false,
+        };
+        answering.then(|| partial_json_string(raw, "answer")).flatten().filter(|a| !a.trim().is_empty())
+    }
+}
+
+/// `org/model-name` → `model-name`.
+fn short_model(m: &str) -> &str { m.rsplit('/').next().unwrap_or(m) }
+
+/// Event with live progress of a conversation's turn (not persisted).
+pub const ASSISTANT_PROGRESS: &str = "assistant.progress";
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Phase {
@@ -136,12 +176,28 @@ pub struct Assistant {
     events: EventBus,
     clock: Arc<dyn Clock>,
     opts: AssistantOptions,
-    running: Mutex<HashSet<String>>,
+    /// Conversations with a background run (and how to abort it).
+    running: Mutex<HashMap<String, Option<tokio::task::AbortHandle>>>,
+    /// Stopped or deleted while running: their run must not save anymore.
+    cancelled: Mutex<HashSet<String>>,
+    /// The answer streamed so far per conversation (kept when the user stops a turn).
+    live: Mutex<HashMap<String, String>>,
 }
 
 impl Assistant {
     pub(crate) fn new(node_name: String, invoker: InvokerCell, db: Db, events: EventBus, clock: Arc<dyn Clock>, opts: AssistantOptions) -> Self {
-        Assistant { node_name, llm: Llm::new(invoker.clone()), invoker, db, events, clock, opts, running: Mutex::new(HashSet::new()) }
+        Assistant {
+            node_name,
+            llm: Llm::new(invoker.clone()),
+            invoker,
+            db,
+            events,
+            clock,
+            opts,
+            running: Mutex::new(HashMap::new()),
+            cancelled: Mutex::new(HashSet::new()),
+            live: Mutex::new(HashMap::new()),
+        }
     }
 
     /// Start (or continue) a conversation. Returns immediately with status `thinking`;
@@ -169,6 +225,7 @@ impl Assistant {
             ),
         };
         conv.messages.push(ChatItem { role: "user".into(), text: text.into(), ts_ms: now, ..Default::default() });
+        self.cancelled.lock().unwrap().remove(&conv.id);
         conv.status = "thinking".into();
         conv.pending_approvals.clear();
         conv.updated_ms = now;
@@ -185,6 +242,55 @@ impl Assistant {
     }
 
     pub async fn list(&self, limit: usize) -> Result<Vec<Conversation>> { self.db.list_conversations(limit).await }
+
+    /// Stop the current turn. What was streamed of the answer so far is kept.
+    pub async fn cancel(&self, id: &str) -> Result<Conversation> {
+        let (mut conv, owner) = self.db.get_conversation(id).await?.ok_or_else(|| OrbitError::not_found(format!("conversation {id}")))?;
+        let running = self.stop_run(id);
+        let partial = self.live.lock().unwrap().remove(id).unwrap_or_default();
+        if !running && !matches!(conv.status.as_str(), "thinking" | "waiting_model" | "waiting_approval") {
+            return Ok(conv);
+        }
+        let now = self.clock.now_ms();
+        if !partial.trim().is_empty() {
+            conv.messages.push(ChatItem { role: "assistant".into(), text: partial, ts_ms: now, ..Default::default() });
+        }
+        conv.messages.push(ChatItem { role: "note".into(), text: "Stopped".into(), ts_ms: now, ..Default::default() });
+        conv.status = "done".into();
+        conv.pending_approvals.clear();
+        conv.updated_ms = now;
+        self.db.save_conversation_state(id, &TurnState { phase: Phase::Done, ..Default::default() }).await?;
+        self.db.save_conversation(&owner, &conv).await?;
+        self.emit(&conv);
+        Ok(conv)
+    }
+
+    /// Delete a conversation (stops it first). Its approvals and draft task stay.
+    pub async fn delete(&self, id: &str) -> Result<bool> {
+        self.stop_run(id);
+        self.live.lock().unwrap().remove(id);
+        let deleted = self.db.delete_conversation(id).await?;
+        if deleted {
+            self.events.emit(Event::new("assistant.deleted", &self.node_name, serde_json::json!({ "conversation_id": id })));
+        }
+        Ok(deleted)
+    }
+
+    /// Abort a background run and keep it from saving; true if one was running.
+    fn stop_run(&self, id: &str) -> bool {
+        self.cancelled.lock().unwrap().insert(id.to_string());
+        match self.running.lock().unwrap().remove(id) {
+            Some(handle) => {
+                if let Some(h) = handle {
+                    h.abort();
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn is_cancelled(&self, id: &str) -> bool { self.cancelled.lock().unwrap().contains(id) }
 
     /// Resume conversations that were mid-work when the process stopped.
     pub async fn recover(self: &Arc<Self>) {
@@ -256,6 +362,7 @@ impl Assistant {
         state.transcript.push(ChatMessage::user(feedback));
         state.pending = None;
         conv.pending_approvals.retain(|a| a != &approval.id);
+        self.cancelled.lock().unwrap().remove(&id);
         conv.status = "thinking".into();
         conv.updated_ms = now;
         self.db.save_conversation_state(&id, &state).await?;
@@ -267,17 +374,22 @@ impl Assistant {
 
     // ------------------------------------------------------------ background driver
 
-    fn is_running(&self, id: &str) -> bool { self.running.lock().unwrap().contains(id) }
+    fn is_running(&self, id: &str) -> bool { self.running.lock().unwrap().contains_key(id) }
 
     fn spawn_run(self: &Arc<Self>, id: String) {
-        if !self.running.lock().unwrap().insert(id.clone()) {
+        // Held while spawning, so the task cannot remove its entry before it exists.
+        let mut running = self.running.lock().unwrap();
+        if running.contains_key(&id) {
             return;
         }
         let this = self.clone();
-        tokio::spawn(async move {
-            this.run(&id).await;
-            this.running.lock().unwrap().remove(&id);
+        let key = id.clone();
+        let task = tokio::spawn(async move {
+            this.run(&key).await;
+            this.running.lock().unwrap().remove(&key);
+            this.live.lock().unwrap().remove(&key);
         });
+        running.insert(id, Some(task.abort_handle()));
     }
 
     async fn run(self: &Arc<Self>, id: &str) {
@@ -305,6 +417,9 @@ impl Assistant {
     }
 
     async fn fail(&self, id: &str, text: &str) {
+        if self.is_cancelled(id) {
+            return;
+        }
         if let Ok(Some((mut conv, owner))) = self.db.get_conversation(id).await {
             conv.status = "error".into();
             conv.updated_ms = self.clock.now_ms();
@@ -316,6 +431,9 @@ impl Assistant {
     }
 
     async fn set_status(&self, id: &str, status: &str) -> Result<()> {
+        if self.is_cancelled(id) {
+            return Ok(());
+        }
         if let Some((mut conv, owner)) = self.db.get_conversation(id).await? {
             if conv.status != status {
                 conv.status = status.into();
@@ -333,6 +451,69 @@ impl Assistant {
             &self.node_name,
             serde_json::json!({ "conversation_id": conv.id, "status": conv.status }),
         ));
+    }
+
+    /// Live status of a turn: `stage` is loading | reading | thinking | writing | calling.
+    fn progress(&self, conv: &str, stage: &str, label: &str, extra: serde_json::Value) {
+        let mut payload = serde_json::json!({ "conversation_id": conv, "stage": stage, "label": label });
+        if let (Some(p), serde_json::Value::Object(e)) = (payload.as_object_mut(), extra) {
+            p.extend(e);
+        }
+        self.events.emit(Event::new(ASSISTANT_PROGRESS, &self.node_name, payload));
+    }
+
+    /// A structured model call for a conversation, streamed: the adapter's
+    /// `llm.progress` events become `assistant.progress` with a label and the answer so far.
+    async fn ask_model<T: DeserializeOwned>(
+        &self,
+        conv: &str,
+        purpose: Purpose,
+        tier: Tier,
+        messages: Vec<ChatMessage>,
+        schema: &serde_json::Value,
+    ) -> Result<JsonReply<T>> {
+        let stream_id = format!("{conv}/{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let mut rx = self.events.subscribe();
+        self.progress(conv, "starting", purpose.label(), serde_json::json!({ "tier": tier }));
+        let call = self.llm.chat_json_streamed(tier, messages, schema, Some(stream_id.clone()));
+        tokio::pin!(call);
+        loop {
+            tokio::select! {
+                biased;
+                ev = rx.recv() => match ev {
+                    Ok(ev) => self.forward_progress(conv, &stream_id, purpose, tier, ev),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => return call.await,
+                },
+                out = &mut call => {
+                    while let Ok(ev) = rx.try_recv() {
+                        self.forward_progress(conv, &stream_id, purpose, tier, ev);
+                    }
+                    return out;
+                }
+            }
+        }
+    }
+
+    /// `llm.progress` of `stream_id` → `assistant.progress` for `conv`.
+    fn forward_progress(&self, conv: &str, stream_id: &str, purpose: Purpose, tier: Tier, ev: Event) {
+        if ev.name != LLM_PROGRESS || ev.payload.get("stream_id").and_then(|s| s.as_str()) != Some(stream_id) {
+            return;
+        }
+        let Ok(p) = serde_json::from_value::<LlmProgress>(ev.payload) else { return };
+        let text = if p.stage == "writing" { purpose.answer(&p.text).unwrap_or_default() } else { String::new() };
+        let label = match p.stage.as_str() {
+            "loading" => format!("Loading {}", short_model(&p.model)),
+            "reading" => "Reading the prompt".into(),
+            "thinking" => "Thinking".into(),
+            _ if !text.is_empty() => "Writing".into(),
+            _ => purpose.label().into(),
+        };
+        if !text.is_empty() {
+            self.live.lock().unwrap().insert(conv.to_string(), text.clone());
+        }
+        let extra = serde_json::json!({ "tier": tier, "model": p.model, "text": text, "reasoning": p.reasoning, "progress": p.progress });
+        self.progress(conv, &p.stage, &label, extra);
     }
 
     /// Advance the current turn until it is done or waits for an approval.
@@ -370,9 +551,13 @@ impl Assistant {
                     conv.status = "done".into();
                 }
             }
+            if self.is_cancelled(id) {
+                return Ok(());
+            }
             conv.updated_ms = self.clock.now_ms();
             self.db.save_conversation_state(id, &state).await?;
             self.db.save_conversation(&owner, &conv).await?;
+            self.live.lock().unwrap().remove(id);
             self.emit(&conv);
             if done || state.pending.is_some() {
                 return Ok(());
@@ -384,7 +569,7 @@ impl Assistant {
         let mut messages = vec![ChatMessage::system(format!("{}\nAvailable intents:\n{}", prompts::ROUTER_SYSTEM, prompts::catalog(catalog)))];
         messages.extend(history.iter().cloned());
         messages.push(ChatMessage::user(state.request.clone()));
-        let route: Route = self.llm.chat_json_messages(Tier::Quick, messages, &prompts::route_schema()).await?.value;
+        let route: Route = self.ask_model(&conv.id, Purpose::Route, Tier::Quick, messages, &prompts::route_schema()).await?.value;
         tracing::debug!(?route, "routed");
         let known: HashSet<&str> = catalog.iter().map(|d| d.name.as_str()).collect();
         let selected: Vec<&IntentDef> = catalog.iter().filter(|d| route.intents.iter().any(|i| i == &d.name)).collect();
@@ -421,6 +606,7 @@ impl Assistant {
         let mut per_query: Vec<Vec<serde_json::Value>> = Vec::new();
         for q in &queries {
             let input = serde_json::json!({ "query": q, "limit": 5 });
+            self.progress(&conv.id, "calling", &format!("Searching documents for \"{q}\""), serde_json::json!({ "intent": "paperless.search" }));
             match invoker.invoke(ctx(), "paperless.search", input.clone()).await {
                 Ok(out) => {
                     let docs = out.get("documents").and_then(|d| d.as_array()).cloned().unwrap_or_default();
@@ -460,6 +646,7 @@ impl Assistant {
             if can_read {
                 if let Some(doc_id) = d.get("id") {
                     let input = serde_json::json!({ "id": doc_id, "max_chars": 12000 });
+                    self.progress(&conv.id, "calling", &format!("Reading \"{title}\""), serde_json::json!({ "intent": "paperless.get_document" }));
                     match invoker.invoke(ctx(), "paperless.get_document", input.clone()).await {
                         Ok(out) => {
                             if let Some(c) = out.get("content").and_then(|c| c.as_str()) {
@@ -483,7 +670,8 @@ impl Assistant {
         for (i, (title, url, content)) in sources.iter().enumerate() {
             user.push_str(&format!("\n[{}] title: {title}\nurl: {url}\ntext:\n{}\n", i + 1, crate::truncate_chars(content, 6000)));
         }
-        let ans: DocAnswer = self.llm.chat_json(Tier::Work, prompts::DOC_ANSWER_SYSTEM, &user, &prompts::doc_answer_schema()).await?;
+        let messages = vec![ChatMessage::system(prompts::DOC_ANSWER_SYSTEM), ChatMessage::user(user)];
+        let ans: DocAnswer = self.ask_model(&conv.id, Purpose::Docs, Tier::Work, messages, &prompts::doc_answer_schema()).await?.value;
         // Only keep links to documents we actually showed the model.
         let known: Vec<&(String, String, String)> = sources.iter().filter(|s| !s.1.is_empty()).collect();
         let mut links: Vec<Link> = ans.links.into_iter().filter(|l| known.iter().any(|s| s.1 == l.url)).collect();
@@ -505,7 +693,7 @@ impl Assistant {
         if over_budget {
             messages.push(ChatMessage::user("Step limit reached. Reply now with {\"action\":\"final\", ...} using what you have."));
         }
-        let reply = self.llm.chat_json_messages::<AgentAction>(tier, messages, &prompts::action_schema()).await?;
+        let reply = self.ask_model::<AgentAction>(&conv.id, Purpose::Step, tier, messages, &prompts::action_schema()).await?;
         let act = reply.value;
         state.steps += 1;
         if act.action == "final" || over_budget {
@@ -529,6 +717,7 @@ impl Assistant {
         }
         let why = if act.why.trim().is_empty() { def.title.clone() } else { act.why.clone() };
         let caller = Caller::Assistant { device: DeviceId(owner.into()), conversation_id: conv.id.clone() };
+        self.progress(&conv.id, "calling", &why, serde_json::json!({ "intent": def.name }));
         let result = self.invoker.get()?.invoke(IntentCtx { caller, approval_id: None }, &def.name, input.clone()).await;
         match result {
             Ok(out) => {
@@ -584,7 +773,7 @@ impl Assistant {
         let mut draft = None;
         let mut last_err = String::new();
         for _ in 0..2 {
-            let reply = self.llm.chat_json_messages::<TaskDraft>(Tier::Work, messages.clone(), &schema).await?;
+            let reply = self.ask_model::<TaskDraft>(&conv.id, Purpose::Task, Tier::Work, messages.clone(), &schema).await?;
             match validate_draft(&reply.value, catalog, events) {
                 Ok(()) => {
                     draft = Some(reply.value);

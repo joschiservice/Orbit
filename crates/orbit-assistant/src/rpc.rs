@@ -135,6 +135,8 @@ impl RpcHandler for AssistantRpc {
             "assistant.ask",
             "assistant.get",
             "assistant.list",
+            "assistant.cancel",
+            "assistant.delete",
             "approvals.list",
             "approvals.decide",
             "tasks.list",
@@ -166,6 +168,14 @@ impl RpcHandler for AssistantRpc {
             "assistant.list" => {
                 let p: LimitParams = parse(params)?;
                 Ok(serde_json::to_value(rt.assistant().list(p.limit.unwrap_or(50).min(500)).await?)?)
+            }
+            "assistant.cancel" => {
+                let p: IdParams = parse(params)?;
+                Ok(serde_json::to_value(rt.assistant().cancel(&p.id).await?)?)
+            }
+            "assistant.delete" => {
+                let p: IdParams = parse(params)?;
+                Ok(serde_json::json!({ "deleted": rt.assistant().delete(&p.id).await? }))
             }
             "approvals.list" => {
                 let p: StateParams = parse(params)?;
