@@ -375,8 +375,10 @@ impl LmStudioAdapter {
         }))
     }
 
-    /// `llm.embed` through `/v1/embeddings` with the configured embedding model (loaded on
-    /// demand, unloaded after the work tier's idle time).
+    /// `llm.embed` through `/v1/embeddings` with the configured embedding model. It is
+    /// loaded explicitly and stays loaded: LM Studio keeps only one just-in-time loaded
+    /// model, so a JIT-loaded embedding model and the work tier would evict each other —
+    /// mid-answer — while mail is being indexed. It is small (~0.6 GB).
     pub async fn embed(&self, req: orbit_core::EmbedRequest) -> Result<orbit_core::EmbedResponse> {
         let cfg = (self.ctx.config_snapshot)();
         let wanted = cfg.models.embed_model().to_string();
@@ -386,11 +388,13 @@ impl LmStudioAdapter {
         let info = common::find_embedding_model(&models, &wanted, |m| m.id.as_str(), |m| m.kind.starts_with("embedding"))
             .cloned()
             .ok_or_else(|| OrbitError::unavailable(format!("llm.embed: embedding model {wanted} is not downloaded in LM Studio")))?;
-        let input: Vec<String> = req.texts.iter().map(|t| orbit_core::embed_input(&info.id, &req.kind, t)).collect();
-        let mut body = json!({"model": info.id, "input": input});
-        if cfg.models.work_idle_unload_secs > 0 {
-            body["ttl"] = json!(cfg.models.work_idle_unload_secs);
+        if !info.loaded {
+            if let Err(e) = self.load(&info.id).await {
+                tracing::warn!(model = %info.id, error = %e, "lmstudio: explicit load of the embedding model failed; relying on JIT");
+            }
         }
+        let input: Vec<String> = req.texts.iter().map(|t| orbit_core::embed_input(&info.id, &req.kind, t)).collect();
+        let body = json!({"model": info.id, "input": input});
         let resp = self
             .req(&self.chat_http, reqwest::Method::POST, "/v1/embeddings")
             .json(&body)

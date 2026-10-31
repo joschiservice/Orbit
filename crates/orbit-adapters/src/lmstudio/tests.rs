@@ -374,3 +374,33 @@ async fn forced_model_overrides_the_tier() {
     assert_eq!(ids, ["gemma-quick", "qwen/qwen-work"]);
     assert_eq!(listed["models"][0]["vision"], true);
 }
+
+#[tokio::test]
+async fn embeddings_load_the_model_explicitly() {
+    let server = MockServer::start().await;
+    mount_models(&server, true).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/models/load"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"instance_id": "text-embedding-nomic"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/embeddings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{"index": 1, "embedding": [0.0, 1.0]}, {"index": 0, "embedding": [1.0, 0.0]}]})))
+        .mount(&server)
+        .await;
+    let mut cfg = config("google/gemma-quick", "qwen/qwen-work");
+    cfg.models.embed = "nomic".into();
+    let a = LmStudioAdapter::new(TestContext::new("lmstudio", json!({"base_url": server.uri()})).config(cfg).build()).unwrap();
+    let out = a.invoke(&IntentCtx::system(), "llm.embed", json!({"texts": ["a", "b"], "kind": "query"})).await.unwrap();
+    let r: orbit_core::EmbedResponse = serde_json::from_value(out).unwrap();
+    assert_eq!((r.model.as_str(), r.dims), ("text-embedding-nomic", 2));
+    assert_eq!(r.vectors, vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
+    let reqs = server.received_requests().await.unwrap();
+    let body: Value = serde_json::from_slice(&reqs.iter().find(|r| r.url.path() == "/v1/embeddings").unwrap().body).unwrap();
+    // No idle TTL: it stays loaded next to the chat models.
+    assert!(body.get("ttl").is_none());
+    assert_eq!(body["input"], json!(["a", "b"]));
+    assert!(a.invoke(&IntentCtx::system(), "llm.embed", json!({"texts": []})).await.is_err());
+}
