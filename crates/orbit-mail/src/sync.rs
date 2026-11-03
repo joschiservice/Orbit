@@ -692,7 +692,7 @@ impl Sess<'_> {
             let items = format!("(UID FLAGS INTERNALDATE RFC822.SIZE {body_item}{})", self.gm_items());
             let is_partial = body_item.contains('<');
             let mut group = group;
-            group.sort_by(|a, b| b.0.cmp(&a.0)); // newest first
+            group.sort_by_key(|a| std::cmp::Reverse(a.0)); // newest first
             let n = group.len();
             let mut chunk: Vec<u32> = vec![];
             let mut chunk_bytes = 0u64;
@@ -713,7 +713,7 @@ impl Sess<'_> {
                     let bytes: u64 = fetched.iter().map(|m| m.body.as_ref().map(|b| b.len() as u64).unwrap_or(0)).sum();
                     let _ = self.svc.db.add_bandwidth(&acct, &today(), bytes);
                     let mut fetched = fetched;
-                    fetched.sort_by(|a, b| b.uid.cmp(&a.uid));
+                    fetched.sort_by_key(|a| std::cmp::Reverse(a.uid));
                     for mut m in fetched {
                         if self.h.spec.mode == Mode::Light {
                             if let Some(b) = m.body.as_mut() {
@@ -1001,7 +1001,7 @@ pub async fn server_search(svc: &Arc<Service>, h: &Arc<AccountHandle>, node: &No
         }
     }
     let _ = imap::timed("LOGOUT", Duration::from_secs(10), sess.logout()).await;
-    hits.sort_by(|a, b| b.date_ms.cmp(&a.date_ms));
+    hits.sort_by_key(|a| std::cmp::Reverse(a.date_ms));
     hits.truncate(limit);
     Ok(hits)
 }

@@ -442,7 +442,10 @@ async fn accounts(cli: &Cli, json_out: bool) -> Result<()> {
         .iter()
         .map(|a| {
             let (done, total) = (a["progress"]["done"].as_u64().unwrap_or(0), a["progress"]["total"].as_u64().unwrap_or(0));
-            let progress = if total > 0 { format!("{done}/{total} ({}%)", done * 100 / total) } else { format!("{done}") };
+            let progress = match (done * 100).checked_div(total) {
+                Some(pct) => format!("{done}/{total} ({pct}%)"),
+                None => format!("{done}"),
+            };
             vec![
                 s(&a["id"]),
                 s(&a["email"]),
