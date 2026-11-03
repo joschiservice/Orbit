@@ -36,13 +36,20 @@ fn tiny_pdf(text: &str) -> Vec<u8> {
     for o in offsets {
         out.extend(format!("{o:010} 00000 n \n").as_bytes());
     }
-    out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+    out.extend(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
     out
 }
 
 async fn token(base: &str) -> String {
     let user = std::env::var("ORBIT_PAPERLESS_USER").unwrap_or_else(|_| "admin".into());
-    let pass = std::env::var("ORBIT_PAPERLESS_PASSWORD").unwrap_or_else(|_| "orbit-test-pass".into());
+    let pass =
+        std::env::var("ORBIT_PAPERLESS_PASSWORD").unwrap_or_else(|_| "orbit-test-pass".into());
     let v: Value = reqwest::Client::new()
         .post(format!("{base}/api/token/"))
         .form(&[("username", user), ("password", pass)])
@@ -58,10 +65,14 @@ async fn token(base: &str) -> String {
 #[tokio::test]
 #[ignore = "needs a running paperless-ngx (tests/fixtures/paperless-compose.yml)"]
 async fn paperless_end_to_end() {
-    let base = std::env::var("ORBIT_PAPERLESS_URL").unwrap_or_else(|_| "http://127.0.0.1:8000".into());
+    let base =
+        std::env::var("ORBIT_PAPERLESS_URL").unwrap_or_else(|_| "http://127.0.0.1:8000".into());
     let tok = token(&base).await;
-    let tc = TestContext::new("paperless", json!({"base_url": base, "token_secret": "paperless_token", "poll_secs": 2}))
-        .secret("paperless_token", &tok);
+    let tc = TestContext::new(
+        "paperless",
+        json!({"base_url": base, "token_secret": "paperless_token", "poll_secs": 2}),
+    )
+    .secret("paperless_token", &tok);
     let a = PaperlessAdapter::new(tc.build()).unwrap();
     let ctx = IntentCtx::system();
     let mut rx = tc.events.subscribe();
@@ -91,7 +102,10 @@ async fn paperless_end_to_end() {
 
     let mut doc_id = None;
     for _ in 0..90 {
-        let st = a.invoke(&ctx, "paperless.task_status", json!({"task_id": task_id})).await.unwrap();
+        let st = a
+            .invoke(&ctx, "paperless.task_status", json!({"task_id": task_id}))
+            .await
+            .unwrap();
         if st["done"] == true {
             println!("task done: {st}");
             assert_eq!(st["status"], "success", "{st}");
@@ -102,7 +116,10 @@ async fn paperless_end_to_end() {
     }
     let id = doc_id.expect("document consumed");
 
-    let d = a.invoke(&ctx, "paperless.get_document", json!({"id": id})).await.unwrap();
+    let d = a
+        .invoke(&ctx, "paperless.get_document", json!({"id": id}))
+        .await
+        .unwrap();
     println!("document: {d}");
     assert!(d["content"].as_str().unwrap().contains(&word));
     assert_eq!(d["correspondent"], "Orbit Test Corp");
@@ -113,7 +130,10 @@ async fn paperless_end_to_end() {
     // Full-text index can lag behind consumption slightly.
     let mut found = None;
     for _ in 0..15 {
-        let s = a.invoke(&ctx, "paperless.search", json!({"query": word, "limit": 5})).await.unwrap();
+        let s = a
+            .invoke(&ctx, "paperless.search", json!({"query": word, "limit": 5}))
+            .await
+            .unwrap();
         if s["count"].as_u64().unwrap_or(0) > 0 {
             found = Some(s);
             break;
@@ -123,7 +143,11 @@ async fn paperless_end_to_end() {
     let s = found.expect("search finds the document");
     println!("search: {s}");
     assert_eq!(s["documents"][0]["id"], id);
-    assert!(s["documents"][0]["snippet"].as_str().unwrap().to_lowercase().contains(&word));
+    assert!(s["documents"][0]["snippet"]
+        .as_str()
+        .unwrap()
+        .to_lowercase()
+        .contains(&word));
     let hits = a.search(&word, 5).await.unwrap();
     assert_eq!(hits[0].open_input, json!({"id": id}));
 
@@ -132,21 +156,48 @@ async fn paperless_end_to_end() {
     let ev = rx.try_recv().unwrap();
     assert_eq!(ev.name, EVENT_DOCUMENT_ADDED);
     assert_eq!(ev.payload["id"], id);
-    assert!(ev.payload["content_excerpt"].as_str().unwrap().contains(&word));
+    assert!(ev.payload["content_excerpt"]
+        .as_str()
+        .unwrap()
+        .contains(&word));
     println!("event: {}", ev.payload);
     assert_eq!(a.poll_once().await.unwrap(), 0);
 
-    let t = a.invoke(&ctx, "paperless.tag_document", json!({"id": id, "tags": ["orbit-extra"]})).await.unwrap();
-    assert!(t["tags"].as_array().unwrap().iter().any(|x| x == "orbit-extra"));
-    let all = a.invoke(&ctx, "paperless.list_tags", json!({})).await.unwrap();
-    assert!(all.as_array().unwrap().iter().any(|x| x["name"] == "orbit-extra"));
+    let t = a
+        .invoke(
+            &ctx,
+            "paperless.tag_document",
+            json!({"id": id, "tags": ["orbit-extra"]}),
+        )
+        .await
+        .unwrap();
+    assert!(t["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x == "orbit-extra"));
+    let all = a
+        .invoke(&ctx, "paperless.list_tags", json!({}))
+        .await
+        .unwrap();
+    assert!(all
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["name"] == "orbit-extra"));
 
     let g = a.glance().await.unwrap();
     println!("glance: {g:?}");
     assert_eq!(g.level, "ok");
 
-    let del = a.invoke(&ctx, "paperless.delete_document", json!({"id": id})).await.unwrap();
+    let del = a
+        .invoke(&ctx, "paperless.delete_document", json!({"id": id}))
+        .await
+        .unwrap();
     assert_eq!(del["deleted"], true);
-    let e = a.invoke(&ctx, "paperless.get_document", json!({"id": id})).await.unwrap_err();
+    let e = a
+        .invoke(&ctx, "paperless.get_document", json!({"id": id}))
+        .await
+        .unwrap_err();
     assert_eq!(e.code, orbit_core::ErrorCode::NotFound);
 }

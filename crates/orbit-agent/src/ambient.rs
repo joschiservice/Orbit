@@ -10,8 +10,8 @@ use crate::agent::Core;
 use async_trait::async_trait;
 use chrono::TimeZone;
 use orbit_core::{
-    now_ms, Approval, IntentCtx, IntentInvoker, OrbitError, Result, RpcCtx, RpcHandler, TaskSpec, TaskState,
-    Trigger,
+    now_ms, Approval, IntentCtx, IntentInvoker, OrbitError, Result, RpcCtx, RpcHandler, TaskSpec,
+    TaskState, Trigger,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -186,7 +186,10 @@ impl Core {
             });
         }
         // The quick model is "wrong" only when one is expected: an LLM adapter is configured.
-        let expects_model = cfg.adapters.values().any(|a| a.kind == "lmstudio" || a.kind == "ollama");
+        let expects_model = cfg
+            .adapters
+            .values()
+            .any(|a| a.kind == "lmstudio" || a.kind == "ollama");
         if models.is_some() && expects_model && !quick_available {
             items.push(AmbientItem {
                 id: "status:model:quick".into(),
@@ -200,13 +203,18 @@ impl Core {
         }
 
         // Approval pushes ("Orbit wants to …") duplicate the approval items.
-        items.extend(notifications.iter().filter(|n| !n.url.starts_with("orbit://approvals/")).map(|n| {
-            let task_title = (!n.task_id.is_empty())
-                .then(|| cfg.tasks.get(&n.task_id).map(|t| t.title.clone()))
-                .flatten()
-                .filter(|t| !t.is_empty());
-            notification_item(n, task_title)
-        }));
+        items.extend(
+            notifications
+                .iter()
+                .filter(|n| !n.url.starts_with("orbit://approvals/"))
+                .map(|n| {
+                    let task_title = (!n.task_id.is_empty())
+                        .then(|| cfg.tasks.get(&n.task_id).map(|t| t.title.clone()))
+                        .flatten()
+                        .filter(|t| !t.is_empty());
+                    notification_item(n, task_title)
+                }),
+        );
         items.extend(upcoming.iter().map(|(t, at)| upcoming_item(t, *at, now)));
 
         let image_v = image.clone();
@@ -226,7 +234,10 @@ impl Core {
                 .map(|d| d.timestamp_millis())
                 .unwrap_or(now);
             items.push(AmbientItem {
-                id: format!("fact:{}", img.get("id").and_then(Value::as_str).unwrap_or("")),
+                id: format!(
+                    "fact:{}",
+                    img.get("id").and_then(Value::as_str).unwrap_or("")
+                ),
                 kind: "fact".into(),
                 kicker: "About this image".into(),
                 text: fact.trim().to_string(),
@@ -436,12 +447,25 @@ pub fn approval_question(a: &Approval) -> String {
                         .collect()
                 })
                 .unwrap_or_default();
-            (h, if vals.is_empty() { String::new() } else { format!(" ({})", vals.join(", ")) })
+            (
+                h,
+                if vals.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", vals.join(", "))
+                },
+            )
         }
         _ => (s, String::new()),
     };
     let mut head = head.trim().trim_end_matches(['.', '!']).to_string();
-    for p in ["Orbit wants to ", "Orbit would like to ", "I want to ", "I'd like to ", "Wants to "] {
+    for p in [
+        "Orbit wants to ",
+        "Orbit would like to ",
+        "I want to ",
+        "I'd like to ",
+        "Wants to ",
+    ] {
         if let Some(rest) = head.strip_prefix(p) {
             head = rest.to_string();
             break;
@@ -489,7 +513,10 @@ fn notification_item(
     let body = n.body.trim();
     let title = n.title.trim();
     let (label, text) = if body.is_empty() {
-        (task_title.unwrap_or_else(|| "Orbit".into()), title.to_string())
+        (
+            task_title.unwrap_or_else(|| "Orbit".into()),
+            title.to_string(),
+        )
     } else {
         (
             task_title.unwrap_or_else(|| {
@@ -584,7 +611,10 @@ pub fn upcoming_text(t: &TaskSpec) -> String {
         }
         // A second verb right after "and" ("… and notifies you").
         for k in 1..words.len() {
-            if words[k - 1] == "and" && words[k].ends_with('s') && words.get(k + 1).map(|s| s.as_str()) == Some("you") {
+            if words[k - 1] == "and"
+                && words[k].ends_with('s')
+                && words.get(k + 1).map(|s| s.as_str()) == Some("you")
+            {
                 words[k] = base_verb(&words[k]);
             }
         }
@@ -640,11 +670,23 @@ mod tests {
 
     #[test]
     fn approvals_as_questions() {
-        let q = |s: &str| approval_question(&approval(s, "orbit.service.restart", json!({"service": "paperless"})));
+        let q = |s: &str| {
+            approval_question(&approval(
+                s,
+                "orbit.service.restart",
+                json!({"service": "paperless"}),
+            ))
+        };
         assert_eq!(q("Restart paperless"), "Okay to restart paperless?");
         assert_eq!(q("Restart paperless."), "Okay to restart paperless?");
-        assert_eq!(q("Shall I restart paperless?"), "Shall I restart paperless?");
-        assert_eq!(q("Orbit wants to delete document 12"), "Okay to delete document 12?");
+        assert_eq!(
+            q("Shall I restart paperless?"),
+            "Shall I restart paperless?"
+        );
+        assert_eq!(
+            q("Orbit wants to delete document 12"),
+            "Okay to delete document 12?"
+        );
         assert_eq!(
             q("Restart service: orbit.service.restart {\"service\":\"paperless\"}"),
             "Okay to restart service (paperless)?"
@@ -671,15 +713,27 @@ mod tests {
             "I'll search Paperless for documents tagged inbox and notify you with the count."
         );
         assert_eq!(
-            upcoming_text(&task("x", "Every morning Orbit checks paperless for anything new from your landlord.")),
+            upcoming_text(&task(
+                "x",
+                "Every morning Orbit checks paperless for anything new from your landlord."
+            )),
             "I'll check paperless for anything new from your landlord."
         );
         assert_eq!(
-            upcoming_text(&task("x", "Every hour Orbit fetches https://shop.example/p/42. When the page changes…")),
+            upcoming_text(&task(
+                "x",
+                "Every hour Orbit fetches https://shop.example/p/42. When the page changes…"
+            )),
             "I'll fetch https://shop.example/p/42."
         );
-        assert_eq!(upcoming_text(&task("x", "I'll water the plants.")), "I'll water the plants.");
-        assert_eq!(upcoming_text(&task("Morning inbox", "")), "I'll run \u{201c}Morning inbox\u{201d}.");
+        assert_eq!(
+            upcoming_text(&task("x", "I'll water the plants.")),
+            "I'll water the plants."
+        );
+        assert_eq!(
+            upcoming_text(&task("Morning inbox", "")),
+            "I'll run \u{201c}Morning inbox\u{201d}."
+        );
         assert_eq!(base_verb("watches"), "watch");
         assert_eq!(base_verb("runs"), "run");
         assert_eq!(base_verb("is"), "be");
@@ -696,17 +750,38 @@ mod tests {
             task_id: "t1".into(),
         };
         let it = notification_item(&n, Some("Landlord letters".into()));
-        assert!(it.kicker.starts_with("Landlord letters · "), "{}", it.kicker);
+        assert!(
+            it.kicker.starts_with("Landlord letters · "),
+            "{}",
+            it.kicker
+        );
         assert_eq!(it.kicker.len(), "Landlord letters · ".len() + 5);
         assert_eq!(it.text, "A new letter from your landlord arrived.");
         assert_eq!(it.actions[0].kind, "open_url");
-        assert_eq!(it.actions[0].url.as_deref(), Some("https://paperless.local/documents/12"));
+        assert_eq!(
+            it.actions[0].url.as_deref(),
+            Some("https://paperless.local/documents/12")
+        );
         assert_eq!(it.actions[1].kind, "open_task");
-        let it = notification_item(&crate::notify::NotificationRecord { body: String::new(), task_id: String::new(), url: String::new(), ..n.clone() }, None);
+        let it = notification_item(
+            &crate::notify::NotificationRecord {
+                body: String::new(),
+                task_id: String::new(),
+                url: String::new(),
+                ..n.clone()
+            },
+            None,
+        );
         assert!(it.kicker.starts_with("Orbit · "));
         assert_eq!(it.text, "Paperless");
         assert!(it.actions.is_empty());
-        let it = notification_item(&crate::notify::NotificationRecord { task_id: String::new(), ..n }, None);
+        let it = notification_item(
+            &crate::notify::NotificationRecord {
+                task_id: String::new(),
+                ..n
+            },
+            None,
+        );
         assert!(it.kicker.starts_with("Paperless · "));
         let v = serde_json::to_value(&it).unwrap();
         assert_eq!(v["source"], json!({}));

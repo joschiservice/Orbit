@@ -3,14 +3,52 @@
 use scraper::{ElementRef, Html, Node, Selector};
 
 const SKIP: &[&str] = &[
-    "script", "style", "noscript", "template", "svg", "canvas", "iframe", "object", "embed", "nav", "head", "select",
-    "link", "meta",
+    "script", "style", "noscript", "template", "svg", "canvas", "iframe", "object", "embed", "nav",
+    "head", "select", "link", "meta",
 ];
 
 const BLOCK: &[&str] = &[
-    "p", "div", "br", "li", "ul", "ol", "dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table", "thead",
-    "tbody", "tfoot", "section", "article", "header", "footer", "main", "aside", "pre", "blockquote", "hr", "form",
-    "figure", "figcaption", "address", "details", "summary", "fieldset", "legend", "caption", "body", "html", "label",
+    "p",
+    "div",
+    "br",
+    "li",
+    "ul",
+    "ol",
+    "dl",
+    "dt",
+    "dd",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "tr",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "section",
+    "article",
+    "header",
+    "footer",
+    "main",
+    "aside",
+    "pre",
+    "blockquote",
+    "hr",
+    "form",
+    "figure",
+    "figcaption",
+    "address",
+    "details",
+    "summary",
+    "fieldset",
+    "legend",
+    "caption",
+    "body",
+    "html",
+    "label",
 ];
 
 fn skip(el: &ElementRef) -> bool {
@@ -19,8 +57,12 @@ fn skip(el: &ElementRef) -> bool {
         return true;
     }
     v.attr("hidden").is_some()
-        || v.attr("aria-hidden").map(|a| a.eq_ignore_ascii_case("true")).unwrap_or(false)
-        || v.attr("role").map(|r| r.eq_ignore_ascii_case("navigation")).unwrap_or(false)
+        || v.attr("aria-hidden")
+            .map(|a| a.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+        || v.attr("role")
+            .map(|r| r.eq_ignore_ascii_case("navigation"))
+            .unwrap_or(false)
 }
 
 fn walk(el: ElementRef, out: &mut String, pre: bool) {
@@ -86,14 +128,35 @@ pub fn extract(html: &str, selector: Option<&Selector>) -> Extracted {
     let mut title = doc
         .select(&title_sel)
         .next()
-        .map(|t| t.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|t| {
+            t.text()
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .unwrap_or_default();
     if title.is_empty() {
-        title = doc.select(&h1_sel).next().map(element_text).unwrap_or_default().replace('\n', " ");
+        title = doc
+            .select(&h1_sel)
+            .next()
+            .map(element_text)
+            .unwrap_or_default()
+            .replace('\n', " ");
     }
     let text = element_text(doc.root_element());
-    let region = selector.map(|s| doc.select(s).map(element_text).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"));
-    Extracted { title, text, region }
+    let region = selector.map(|s| {
+        doc.select(s)
+            .map(element_text)
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    Extracted {
+        title,
+        text,
+        region,
+    }
 }
 
 #[cfg(test)]
@@ -111,7 +174,10 @@ mod tests {
         let sel = parse_selector("#price").unwrap();
         let e = extract(html, Some(&sel));
         assert_eq!(e.title, "My Page");
-        assert_eq!(e.text, "Hello\nFirst para with bold text.\none\ntwo\na b\n12,99 EUR");
+        assert_eq!(
+            e.text,
+            "Hello\nFirst para with bold text.\none\ntwo\na b\n12,99 EUR"
+        );
         assert_eq!(e.region.as_deref(), Some("12,99 EUR"));
         assert!(parse_selector("##bad[").is_err());
     }

@@ -13,13 +13,23 @@ use serde_json::json;
 #[tokio::test]
 #[ignore = "needs a running LM Studio server"]
 async fn lmstudio_status_and_chat() {
-    let base = std::env::var("ORBIT_LMSTUDIO_URL").unwrap_or_else(|_| "http://127.0.0.1:1234".into());
+    let base =
+        std::env::var("ORBIT_LMSTUDIO_URL").unwrap_or_else(|_| "http://127.0.0.1:1234".into());
     let model = std::env::var("ORBIT_LMSTUDIO_MODEL").unwrap_or_default();
     let cfg = OrbitConfig {
         models: ModelsConfig {
-            quick: TierConfig { model: model.clone(), resident: true, context: 4096 },
-            work: TierConfig { model: model.clone(), resident: false, context: 4096 },
-            work_idle_unload_secs: 60, embed: String::new(),
+            quick: TierConfig {
+                model: model.clone(),
+                resident: true,
+                context: 4096,
+            },
+            work: TierConfig {
+                model: model.clone(),
+                resident: false,
+                context: 4096,
+            },
+            work_idle_unload_secs: 60,
+            embed: String::new(),
         },
         ..Default::default()
     };
@@ -29,7 +39,10 @@ async fn lmstudio_status_and_chat() {
     let st = a.invoke(&ctx, "lmstudio.status", json!({})).await.unwrap();
     println!("status: {st}");
     assert_eq!(st["reachable"], true);
-    let ls = a.invoke(&ctx, "lmstudio.list_models", json!({})).await.unwrap();
+    let ls = a
+        .invoke(&ctx, "lmstudio.list_models", json!({}))
+        .await
+        .unwrap();
     println!("models: {ls}");
     if model.is_empty() {
         println!("ORBIT_LMSTUDIO_MODEL not set; skipping llm.chat");
@@ -51,7 +64,10 @@ async fn lmstudio_status_and_chat() {
     println!("chat: {out}");
     let v: serde_json::Value = serde_json::from_str(out["content"].as_str().unwrap()).unwrap();
     assert_eq!(v["answer"], 4);
-    println!("llm.status: {}", a.invoke(&ctx, "llm.status", json!({})).await.unwrap());
+    println!(
+        "llm.status: {}",
+        a.invoke(&ctx, "llm.status", json!({})).await.unwrap()
+    );
 }
 
 #[tokio::test]
@@ -63,7 +79,10 @@ async fn web_fetch_example_com() {
     println!("{out}");
     assert_eq!(out["status"], 200);
     assert_eq!(out["title"], "Example Domain");
-    assert!(out["region_text"].as_str().unwrap().contains("documentation examples"));
+    assert!(out["region_text"]
+        .as_str()
+        .unwrap()
+        .contains("documentation examples"));
     let again = a.fetch("https://example.com/", Some("p")).await.unwrap();
     assert_eq!(again["cached"], true);
     assert_eq!(again["hash"], out["hash"]);
@@ -75,14 +94,24 @@ async fn web_fetch_example_com() {
 #[tokio::test]
 #[ignore = "needs a running LM Studio server"]
 async fn lmstudio_streamed_chat() {
-    let base = std::env::var("ORBIT_LMSTUDIO_URL").unwrap_or_else(|_| "http://127.0.0.1:1234".into());
+    let base =
+        std::env::var("ORBIT_LMSTUDIO_URL").unwrap_or_else(|_| "http://127.0.0.1:1234".into());
     let model = std::env::var("ORBIT_LMSTUDIO_MODEL").expect("ORBIT_LMSTUDIO_MODEL");
     let tier = std::env::var("ORBIT_LMSTUDIO_TIER").unwrap_or_else(|_| "quick".into());
     let cfg = OrbitConfig {
         models: ModelsConfig {
-            quick: TierConfig { model: model.clone(), resident: true, context: 4096 },
-            work: TierConfig { model: model.clone(), resident: false, context: 4096 },
-            work_idle_unload_secs: 120, embed: String::new(),
+            quick: TierConfig {
+                model: model.clone(),
+                resident: true,
+                context: 4096,
+            },
+            work: TierConfig {
+                model: model.clone(),
+                resident: false,
+                context: 4096,
+            },
+            work_idle_unload_secs: 120,
+            embed: String::new(),
         },
         ..Default::default()
     };
@@ -94,9 +123,27 @@ async fn lmstudio_streamed_chat() {
         let mut last = String::new();
         while let Ok(ev) = rx.recv().await {
             let p: orbit_core::LlmProgress = serde_json::from_value(ev.payload).unwrap();
-            let line = format!("{:>6.2}s {:<8} text={:?} reasoning_tail={:?}", start.elapsed().as_secs_f32(), p.stage,
-                p.text.chars().rev().take(40).collect::<String>().chars().rev().collect::<String>(),
-                p.reasoning.chars().rev().take(30).collect::<String>().chars().rev().collect::<String>());
+            let line = format!(
+                "{:>6.2}s {:<8} text={:?} reasoning_tail={:?}",
+                start.elapsed().as_secs_f32(),
+                p.stage,
+                p.text
+                    .chars()
+                    .rev()
+                    .take(40)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect::<String>(),
+                p.reasoning
+                    .chars()
+                    .rev()
+                    .take(30)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect::<String>()
+            );
             if p.stage != last || p.text.len().is_multiple_of(5) {
                 println!("{line}");
             }

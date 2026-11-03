@@ -129,7 +129,12 @@ pub fn catalog(intents: &[IntentDef]) -> String {
     let mut out = String::new();
     for d in intents.iter().filter(|d| !d.internal) {
         let schema = compact_schema(&d.input_schema);
-        out.push_str(&format!("- {} [{}]: {}", d.name, perm(d.permission), one_line(&d.description, 200)));
+        out.push_str(&format!(
+            "- {} [{}]: {}",
+            d.name,
+            perm(d.permission),
+            one_line(&d.description, 200)
+        ));
         if !schema.is_empty() {
             out.push_str(&format!(" input: {schema}"));
         }
@@ -174,13 +179,23 @@ fn compact_schema(schema: &Value) -> String {
 }
 
 fn schema_fields(schema: &Value) -> String {
-    let Some(props) = schema.get("properties").and_then(|p| p.as_object()) else { return String::new() };
-    let required: Vec<&str> = schema.get("required").and_then(|r| r.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+    let Some(props) = schema.get("properties").and_then(|p| p.as_object()) else {
+        return String::new();
+    };
+    let required: Vec<&str> = schema
+        .get("required")
+        .and_then(|r| r.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+        .unwrap_or_default();
     props
         .iter()
         .map(|(k, v)| {
             let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("any");
-            let star = if required.contains(&k.as_str()) { "*" } else { "" };
+            let star = if required.contains(&k.as_str()) {
+                "*"
+            } else {
+                ""
+            };
             format!("{k}: {ty}{star}")
         })
         .collect::<Vec<_>>()

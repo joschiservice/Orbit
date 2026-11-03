@@ -50,12 +50,23 @@ pub trait Adapter: Send + Sync {
     /// "paperless" | "lmstudio" | "web"
     fn kind(&self) -> &str;
     fn intents(&self) -> Vec<IntentDef>;
-    fn events(&self) -> Vec<EventDef> { vec![] }
+    fn events(&self) -> Vec<EventDef> {
+        vec![]
+    }
     /// Execute an intent this adapter declared. Permission checks already happened.
-    async fn invoke(&self, ctx: &IntentCtx, intent: &str, input: serde_json::Value) -> Result<serde_json::Value>;
-    async fn glance(&self) -> Option<Glance> { None }
+    async fn invoke(
+        &self,
+        ctx: &IntentCtx,
+        intent: &str,
+        input: serde_json::Value,
+    ) -> Result<serde_json::Value>;
+    async fn glance(&self) -> Option<Glance> {
+        None
+    }
     /// Contribute to cross-service search (command palette).
-    async fn search(&self, _query: &str, _limit: usize) -> Result<Vec<SearchHit>> { Ok(vec![]) }
+    async fn search(&self, _query: &str, _limit: usize) -> Result<Vec<SearchHit>> {
+        Ok(vec![])
+    }
     /// Long-running background work (pollers that emit events). Returns when cancelled.
     async fn run(self: Arc<Self>) {}
 }
@@ -71,10 +82,17 @@ pub trait AdapterFactory: Send + Sync {
 pub trait IntentInvoker: Send + Sync {
     /// Invoke an intent wherever it is served (local adapter, built-in, or a remote
     /// node). Enforces permissions for automated callers.
-    async fn invoke(&self, ctx: IntentCtx, intent: &str, input: serde_json::Value) -> Result<serde_json::Value>;
+    async fn invoke(
+        &self,
+        ctx: IntentCtx,
+        intent: &str,
+        input: serde_json::Value,
+    ) -> Result<serde_json::Value>;
     /// All intents currently reachable (this node + online peers).
     async fn list(&self) -> Vec<IntentDef>;
-    async fn list_events(&self) -> Vec<EventDef> { vec![] }
+    async fn list_events(&self) -> Vec<EventDef> {
+        vec![]
+    }
 }
 
 // ---------------------------------------------------------------- config log
@@ -94,8 +112,13 @@ pub struct SignedChange {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum EditOp {
     /// Set a JSON value at a path; intermediate maps are created.
-    Set { path: Vec<String>, value: serde_json::Value },
-    Delete { path: Vec<String> },
+    Set {
+        path: Vec<String>,
+        value: serde_json::Value,
+    },
+    Delete {
+        path: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -189,7 +212,12 @@ pub struct RpcCtx {
 pub trait RpcHandler: Send + Sync {
     /// Method names (exact) or prefixes ending in `.` this handler serves.
     fn methods(&self) -> Vec<String>;
-    async fn call(&self, ctx: &RpcCtx, method: &str, params: serde_json::Value) -> Result<serde_json::Value>;
+    async fn call(
+        &self,
+        ctx: &RpcCtx,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value>;
 }
 
 // ---------------------------------------------------------------- kv
@@ -299,7 +327,9 @@ pub fn partial_json_string(text: &str, key: &str) -> Option<String> {
     while let Some(i) = text[from..].find(&needle) {
         let rest = text[from + i + needle.len()..].trim_start();
         from += i + needle.len();
-        let Some(rest) = rest.strip_prefix(':') else { continue };
+        let Some(rest) = rest.strip_prefix(':') else {
+            continue;
+        };
         let rest = rest.trim_start().strip_prefix('"')?;
         let mut out = String::new();
         let mut chars = rest.chars();
@@ -315,7 +345,9 @@ pub fn partial_json_string(text: &str, key: &str) -> Option<String> {
                         if hex.len() < 4 {
                             break;
                         }
-                        if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                        if let Some(ch) =
+                            u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+                        {
                             out.push(ch);
                         }
                     }
@@ -338,9 +370,24 @@ pub struct ChatMessage {
 }
 
 impl ChatMessage {
-    pub fn system(c: impl Into<String>) -> Self { ChatMessage { role: "system".into(), content: c.into() } }
-    pub fn user(c: impl Into<String>) -> Self { ChatMessage { role: "user".into(), content: c.into() } }
-    pub fn assistant(c: impl Into<String>) -> Self { ChatMessage { role: "assistant".into(), content: c.into() } }
+    pub fn system(c: impl Into<String>) -> Self {
+        ChatMessage {
+            role: "system".into(),
+            content: c.into(),
+        }
+    }
+    pub fn user(c: impl Into<String>) -> Self {
+        ChatMessage {
+            role: "user".into(),
+            content: c.into(),
+        }
+    }
+    pub fn assistant(c: impl Into<String>) -> Self {
+        ChatMessage {
+            role: "assistant".into(),
+            content: c.into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -366,9 +413,20 @@ pub struct ChatResponse {
 /// pending `Approval` and returns `ErrorCode::ApprovalRequired` with its id.
 #[async_trait]
 pub trait PermissionGate: Send + Sync {
-    async fn authorize(&self, ctx: &IntentCtx, def: &IntentDef, input: &serde_json::Value) -> Result<()>;
+    async fn authorize(
+        &self,
+        ctx: &IntentCtx,
+        def: &IntentDef,
+        input: &serde_json::Value,
+    ) -> Result<()>;
     /// Append to the audit log (called for automated callers and all write/destructive calls).
-    async fn record(&self, ctx: &IntentCtx, def: &IntentDef, input: &serde_json::Value, outcome: &Result<serde_json::Value>);
+    async fn record(
+        &self,
+        ctx: &IntentCtx,
+        def: &IntentDef,
+        input: &serde_json::Value,
+        outcome: &Result<serde_json::Value>,
+    );
 }
 
 #[cfg(test)]
@@ -377,13 +435,25 @@ mod partial_json_tests {
 
     #[test]
     fn partial_strings() {
-        assert_eq!(p(r#"{"kind":"answer_directly","answer":"Hi th"#, "answer").as_deref(), Some("Hi th"));
-        assert_eq!(p(r#"{"answer": "a\"b\nc\u00e9", "x":1}"#, "answer").as_deref(), Some("a\"b\nc\u{e9}"));
-        assert_eq!(p(r#"{"answer":"ends with \"#, "answer").as_deref(), Some("ends with "));
+        assert_eq!(
+            p(r#"{"kind":"answer_directly","answer":"Hi th"#, "answer").as_deref(),
+            Some("Hi th")
+        );
+        assert_eq!(
+            p(r#"{"answer": "a\"b\nc\u00e9", "x":1}"#, "answer").as_deref(),
+            Some("a\"b\nc\u{e9}")
+        );
+        assert_eq!(
+            p(r#"{"answer":"ends with \"#, "answer").as_deref(),
+            Some("ends with ")
+        );
         assert_eq!(p(r#"{"answer":"\u00"#, "answer").as_deref(), Some(""));
         assert_eq!(p(r#"{"kind":"one_off","answer"#, "answer"), None);
         assert_eq!(p(r#"{"answer": null}"#, "answer"), None);
         // A key name inside another value does not count.
-        assert_eq!(p(r#"{"why":"\"answer\" later","answer":"yes"}"#, "answer").as_deref(), Some("yes"));
+        assert_eq!(
+            p(r#"{"why":"\"answer\" later","answer":"yes"}"#, "answer").as_deref(),
+            Some("yes")
+        );
     }
 }

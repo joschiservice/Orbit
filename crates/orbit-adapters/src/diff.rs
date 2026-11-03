@@ -47,7 +47,9 @@ fn units(text: &str) -> Vec<String> {
         let mut start = 0;
         let chars: Vec<(usize, char)> = line.char_indices().collect();
         for (k, &(i, c)) in chars.iter().enumerate() {
-            if matches!(c, '.' | '!' | '?') && chars.get(k + 1).map(|&(_, n)| n == ' ').unwrap_or(false) {
+            if matches!(c, '.' | '!' | '?')
+                && chars.get(k + 1).map(|&(_, n)| n == ' ').unwrap_or(false)
+            {
                 let s = line[start..i + c.len_utf8()].trim();
                 if !s.is_empty() {
                     out.push(s.to_string());
@@ -71,7 +73,8 @@ fn diff_units(a: &[String], b: &[String]) -> Vec<(char, String)> {
         pre += 1;
     }
     let mut suf = 0;
-    while suf < a.len() - pre && suf < b.len() - pre && a[a.len() - 1 - suf] == b[b.len() - 1 - suf] {
+    while suf < a.len() - pre && suf < b.len() - pre && a[a.len() - 1 - suf] == b[b.len() - 1 - suf]
+    {
         suf += 1;
     }
     let a = &a[pre..a.len() - suf];
@@ -80,8 +83,16 @@ fn diff_units(a: &[String], b: &[String]) -> Vec<(char, String)> {
         // Too large for LCS: fall back to set difference in order.
         let bs: std::collections::HashSet<&String> = b.iter().collect();
         let as_: std::collections::HashSet<&String> = a.iter().collect();
-        let mut ops: Vec<(char, String)> = a.iter().filter(|x| !bs.contains(x)).map(|x| ('-', x.clone())).collect();
-        ops.extend(b.iter().filter(|x| !as_.contains(x)).map(|x| ('+', x.clone())));
+        let mut ops: Vec<(char, String)> = a
+            .iter()
+            .filter(|x| !bs.contains(x))
+            .map(|x| ('-', x.clone()))
+            .collect();
+        ops.extend(
+            b.iter()
+                .filter(|x| !as_.contains(x))
+                .map(|x| ('+', x.clone())),
+        );
         return ops;
     }
     let (n, m) = (a.len(), b.len());
@@ -90,8 +101,11 @@ fn diff_units(a: &[String], b: &[String]) -> Vec<(char, String)> {
     let idx = |i: usize, j: usize| i * (m + 1) + j;
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            lcs[idx(i, j)] =
-                if a[i] == b[j] { lcs[idx(i + 1, j + 1)] + 1 } else { lcs[idx(i + 1, j)].max(lcs[idx(i, j + 1)]) };
+            lcs[idx(i, j)] = if a[i] == b[j] {
+                lcs[idx(i + 1, j + 1)] + 1
+            } else {
+                lcs[idx(i + 1, j)].max(lcs[idx(i, j + 1)])
+            };
         }
     }
     let (mut i, mut j) = (0, 0);
@@ -125,20 +139,28 @@ mod tests {
         let old = "Price: 10 EUR\nIn stock\nShipping 2 days";
         let new = "Price: 12 EUR\nIn stock\nShipping 2 days\nNew colour available";
         let d = text_diff(old, new);
-        assert_eq!(d, "- Price: 10 EUR\n+ Price: 12 EUR\n+ New colour available");
+        assert_eq!(
+            d,
+            "- Price: 10 EUR\n+ Price: 12 EUR\n+ New colour available"
+        );
     }
 
     #[test]
     fn sentence_level() {
         let old = "The shop is open. Delivery takes three days. Call us.";
         let new = "The shop is open. Delivery takes five days. Call us.";
-        assert_eq!(text_diff(old, new), "- Delivery takes three days.\n+ Delivery takes five days.");
+        assert_eq!(
+            text_diff(old, new),
+            "- Delivery takes three days.\n+ Delivery takes five days."
+        );
     }
 
     #[test]
     fn capped() {
         let old = "";
-        let new: String = (0..500).map(|i| format!("line number {i} with some padding text\n")).collect();
+        let new: String = (0..500)
+            .map(|i| format!("line number {i} with some padding text\n"))
+            .collect();
         let d = text_diff(old, &new);
         assert!(d.chars().count() <= DIFF_MAX_CHARS + 40, "{}", d.len());
         assert!(d.ends_with("more changes)"));

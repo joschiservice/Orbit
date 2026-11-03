@@ -4,8 +4,9 @@ use crate::clock::Clock;
 use crate::db::Db;
 use async_trait::async_trait;
 use orbit_core::{
-    glob_match, Approval, ApprovalState, AuditEntry, Caller, ConfigStore, ErrorCode, Event, EventBus, IntentCtx, IntentDef,
-    Notification, Notifier, OrbitError, Permission, PermissionGate, Result,
+    glob_match, Approval, ApprovalState, AuditEntry, Caller, ConfigStore, ErrorCode, Event,
+    EventBus, IntentCtx, IntentDef, Notification, Notifier, OrbitError, Permission, PermissionGate,
+    Result,
 };
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -80,7 +81,14 @@ impl AssistantGate {
         notifier: Option<Arc<dyn Notifier>>,
         clock: Arc<dyn Clock>,
     ) -> Self {
-        AssistantGate { node_name, db, config, events, notifier, clock }
+        AssistantGate {
+            node_name,
+            db,
+            config,
+            events,
+            notifier,
+            clock,
+        }
     }
 
     /// A grant in config that covers this call, if any.
@@ -112,7 +120,11 @@ impl AssistantGate {
         input: &serde_json::Value,
         summary: Option<String>,
     ) -> Result<Approval> {
-        let what = if title.is_empty() { intent.to_string() } else { title.to_string() };
+        let what = if title.is_empty() {
+            intent.to_string()
+        } else {
+            title.to_string()
+        };
         let summary = summary.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
             let kind = match permission {
                 Permission::Destructive => " (destructive)",
@@ -121,7 +133,9 @@ impl AssistantGate {
             format!("{what}{kind}: {} {}", intent, compact_json(input, 300))
         });
         let (conversation_id, task_id) = match caller {
-            Caller::Assistant { conversation_id, .. } => (conversation_id.clone(), String::new()),
+            Caller::Assistant {
+                conversation_id, ..
+            } => (conversation_id.clone(), String::new()),
             Caller::Task { task_id } => (String::new(), task_id.clone()),
             _ => (String::new(), String::new()),
         };
@@ -139,7 +153,11 @@ impl AssistantGate {
             decided_ms: 0,
         };
         self.db.insert_approval(&a, &input_hash(input)).await?;
-        self.events.emit(Event::new("approvals.created", &self.node_name, serde_json::to_value(&a)?));
+        self.events.emit(Event::new(
+            "approvals.created",
+            &self.node_name,
+            serde_json::to_value(&a)?,
+        ));
         if let Some(n) = &self.notifier {
             let mut lower = what.clone();
             if let Some(f) = lower.get(0..1) {
@@ -153,7 +171,9 @@ impl AssistantGate {
                 thread: format!("approval-{}", a.id),
             };
             match n.notify(note).await {
-                Ok(r) if !r.errors.is_empty() => tracing::debug!(errors = ?r.errors, "approval push partially failed"),
+                Ok(r) if !r.errors.is_empty() => {
+                    tracing::debug!(errors = ?r.errors, "approval push partially failed")
+                }
                 Ok(_) => {}
                 Err(e) => tracing::warn!("approval push failed: {e}"),
             }
@@ -162,24 +182,46 @@ impl AssistantGate {
     }
 
     /// Validate a user-granted approval for exactly this call and consume it.
-    async fn check_approval(&self, id: &str, ctx: &IntentCtx, def: &IntentDef, input: &serde_json::Value) -> Result<()> {
+    async fn check_approval(
+        &self,
+        id: &str,
+        ctx: &IntentCtx,
+        def: &IntentDef,
+        input: &serde_json::Value,
+    ) -> Result<()> {
         let Some((a, hash, used)) = self.db.get_approval(id).await? else {
             return Err(OrbitError::denied(format!("unknown approval {id}")));
         };
         if a.intent != def.name || hash != input_hash(input) {
-            return Err(OrbitError::denied(format!("approval {id} does not match this call")));
+            return Err(OrbitError::denied(format!(
+                "approval {id} does not match this call"
+            )));
         }
         if a.caller != ctx.caller.label() {
-            return Err(OrbitError::denied(format!("approval {id} belongs to {}", a.caller)));
+            return Err(OrbitError::denied(format!(
+                "approval {id} belongs to {}",
+                a.caller
+            )));
         }
         match a.state {
             ApprovalState::Approved => {}
-            ApprovalState::Pending => return Err(OrbitError::approval_required(id, format!("approval {id} is still pending"))),
-            ApprovalState::Denied => return Err(OrbitError::denied(format!("the user denied {}", a.summary))),
-            ApprovalState::Expired => return Err(OrbitError::denied(format!("approval {id} expired"))),
+            ApprovalState::Pending => {
+                return Err(OrbitError::approval_required(
+                    id,
+                    format!("approval {id} is still pending"),
+                ))
+            }
+            ApprovalState::Denied => {
+                return Err(OrbitError::denied(format!("the user denied {}", a.summary)))
+            }
+            ApprovalState::Expired => {
+                return Err(OrbitError::denied(format!("approval {id} expired")))
+            }
         }
         if used || !self.db.consume_approval(id).await? {
-            return Err(OrbitError::denied(format!("approval {id} was already used")));
+            return Err(OrbitError::denied(format!(
+                "approval {id} was already used"
+            )));
         }
         Ok(())
     }
@@ -187,7 +229,12 @@ impl AssistantGate {
 
 #[async_trait]
 impl PermissionGate for AssistantGate {
-    async fn authorize(&self, ctx: &IntentCtx, def: &IntentDef, input: &serde_json::Value) -> Result<()> {
+    async fn authorize(
+        &self,
+        ctx: &IntentCtx,
+        def: &IntentDef,
+        input: &serde_json::Value,
+    ) -> Result<()> {
         if !ctx.caller.is_automated() {
             return Ok(());
         }
@@ -200,20 +247,43 @@ impl PermissionGate for AssistantGate {
         if def.permission == Permission::Write && self.matching_grant(&ctx.caller, def).is_some() {
             return Ok(());
         }
-        let a = self.create_approval(&ctx.caller, &def.name, &def.title, def.permission, input, None).await?;
-        Err(OrbitError::approval_required(&a.id, format!("needs approval: {}", a.summary)))
+        let a = self
+            .create_approval(
+                &ctx.caller,
+                &def.name,
+                &def.title,
+                def.permission,
+                input,
+                None,
+            )
+            .await?;
+        Err(OrbitError::approval_required(
+            &a.id,
+            format!("needs approval: {}", a.summary),
+        ))
     }
 
-    async fn record(&self, ctx: &IntentCtx, def: &IntentDef, input: &serde_json::Value, outcome: &Result<serde_json::Value>) {
+    async fn record(
+        &self,
+        ctx: &IntentCtx,
+        def: &IntentDef,
+        input: &serde_json::Value,
+        outcome: &Result<serde_json::Value>,
+    ) {
         if !ctx.caller.is_automated() && def.permission == Permission::Read {
             return;
         }
         let (outcome_s, detail, approval_from_err) = match outcome {
             Ok(_) => ("ok", String::new(), None),
             Err(e) => match e.code {
-                ErrorCode::ApprovalRequired => {
-                    ("pending_approval", e.message.clone(), e.data.get("approval_id").and_then(|v| v.as_str()).map(String::from))
-                }
+                ErrorCode::ApprovalRequired => (
+                    "pending_approval",
+                    e.message.clone(),
+                    e.data
+                        .get("approval_id")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                ),
                 ErrorCode::PermissionDenied => ("denied", e.message.clone(), None),
                 _ => ("error", format!("{}: {}", e.code.as_str(), e.message), None),
             },
@@ -231,7 +301,11 @@ impl PermissionGate for AssistantGate {
             input,
             outcome: outcome_s.into(),
             detail,
-            approval_id: ctx.approval_id.clone().or(approval_from_err).unwrap_or_default(),
+            approval_id: ctx
+                .approval_id
+                .clone()
+                .or(approval_from_err)
+                .unwrap_or_default(),
             node: self.node_name.clone(),
         };
         if let Err(e) = self.db.insert_audit(&entry).await {
@@ -246,7 +320,8 @@ mod tests {
     #[test]
     fn hash_is_key_order_independent() {
         let a = serde_json::json!({"a": 1, "b": {"x": [1, 2], "y": "z"}});
-        let b: serde_json::Value = serde_json::from_str(r#"{"b": {"y": "z", "x": [1, 2]}, "a": 1}"#).unwrap();
+        let b: serde_json::Value =
+            serde_json::from_str(r#"{"b": {"y": "z", "x": [1, 2]}, "a": 1}"#).unwrap();
         assert_eq!(input_hash(&a), input_hash(&b));
         assert_ne!(input_hash(&a), input_hash(&serde_json::json!({"a": 2})));
     }

@@ -20,7 +20,9 @@ pub fn orbit_home() -> PathBuf {
     if let Ok(p) = std::env::var("ORBIT_HOME") {
         return PathBuf::from(p);
     }
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".orbit")
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".orbit")
 }
 
 #[derive(Debug, Clone)]
@@ -29,18 +31,38 @@ pub struct Paths {
 }
 
 impl Paths {
-    pub fn new(home: impl Into<PathBuf>) -> Self { Paths { home: home.into() } }
-    pub fn default_home() -> Self { Paths::new(orbit_home()) }
-    pub fn device_key(&self) -> PathBuf { self.home.join("device.key") }
-    pub fn owner_key(&self) -> PathBuf { self.home.join("owner.key") }
-    pub fn agent_toml(&self) -> PathBuf { self.home.join("agent.toml") }
-    pub fn secrets_toml(&self) -> PathBuf { self.home.join("secrets.toml") }
-    pub fn config_dir(&self) -> PathBuf { self.home.join("config") }
-    pub fn db(&self) -> PathBuf { self.home.join("orbit.db") }
+    pub fn new(home: impl Into<PathBuf>) -> Self {
+        Paths { home: home.into() }
+    }
+    pub fn default_home() -> Self {
+        Paths::new(orbit_home())
+    }
+    pub fn device_key(&self) -> PathBuf {
+        self.home.join("device.key")
+    }
+    pub fn owner_key(&self) -> PathBuf {
+        self.home.join("owner.key")
+    }
+    pub fn agent_toml(&self) -> PathBuf {
+        self.home.join("agent.toml")
+    }
+    pub fn secrets_toml(&self) -> PathBuf {
+        self.home.join("secrets.toml")
+    }
+    pub fn config_dir(&self) -> PathBuf {
+        self.home.join("config")
+    }
+    pub fn db(&self) -> PathBuf {
+        self.home.join("orbit.db")
+    }
     /// Adapter file caches (`AdapterContext::cache_dir`).
-    pub fn cache_dir(&self) -> PathBuf { self.home.join("cache") }
+    pub fn cache_dir(&self) -> PathBuf {
+        self.home.join("cache")
+    }
     /// Known peers cache for clients (CLI) before/without a full config: addr list.
-    pub fn client_toml(&self) -> PathBuf { self.home.join("client.toml") }
+    pub fn client_toml(&self) -> PathBuf {
+        self.home.join("client.toml")
+    }
 }
 
 /// Node-local agent settings (not replicated).
@@ -124,7 +146,9 @@ impl Secrets {
         self.values.get(name).map(|s| s.as_str())
     }
     pub fn get_or_env(&self, name: &str) -> Option<String> {
-        std::env::var(format!("ORBIT_SECRET_{}", name.to_uppercase())).ok().or_else(|| self.get(name).map(String::from))
+        std::env::var(format!("ORBIT_SECRET_{}", name.to_uppercase()))
+            .ok()
+            .or_else(|| self.get(name).map(String::from))
     }
     pub fn insert(&mut self, name: impl Into<String>, value: impl Into<String>) {
         self.values.insert(name.into(), value.into());

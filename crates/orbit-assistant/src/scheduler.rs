@@ -13,8 +13,9 @@ use crate::llm::{is_unavailable, InvokerCell, Llm};
 use crate::prompts;
 use chrono::TimeZone;
 use orbit_core::{
-    glob_match, Action, Approval, ApprovalState, Caller, ConfigEdit, ConfigStore, EditOp, End, ErrorCode, Event, EventBus, IntentCtx,
-    Notification, Permission, Result, TaskRun, TaskSpec, TaskState, Trigger,
+    glob_match, Action, Approval, ApprovalState, Caller, ConfigEdit, ConfigStore, EditOp, End,
+    ErrorCode, Event, EventBus, IntentCtx, Notification, Permission, Result, TaskRun, TaskSpec,
+    TaskState, Trigger,
 };
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -35,7 +36,12 @@ pub struct SchedulerOptions {
 
 impl Default for SchedulerOptions {
     fn default() -> Self {
-        SchedulerOptions { tick: Duration::from_secs(1), fuzzy_backoff_ms: 30_000, fuzzy_backoff_max_ms: 15 * 60_000, max_pending: 20 }
+        SchedulerOptions {
+            tick: Duration::from_secs(1),
+            fuzzy_backoff_ms: 30_000,
+            fuzzy_backoff_max_ms: 15 * 60_000,
+            max_pending: 20,
+        }
     }
 }
 
@@ -55,7 +61,14 @@ struct FuzzyAnswer {
 pub fn parse_cron(expr: &str) -> std::result::Result<cron::Schedule, String> {
     let fields: Vec<&str> = expr.split_whitespace().collect();
     let normalized = match fields.len() {
-        5 => format!("0 {} {} {} {} {}", fields[0], fields[1], fields[2], fields[3], standard_dow(fields[4])),
+        5 => format!(
+            "0 {} {} {} {} {}",
+            fields[0],
+            fields[1],
+            fields[2],
+            fields[3],
+            standard_dow(fields[4])
+        ),
         6 | 7 => fields.join(" "),
         n => return Err(format!("expected 5 fields, got {n}")),
     };
@@ -92,7 +105,11 @@ fn standard_dow(field: &str) -> String {
 }
 
 /// Next cron fire time strictly after `after_ms` in `tz` ("" = anchor local time).
-pub fn cron_next_after(expr: &str, tz: &str, after_ms: i64) -> std::result::Result<Option<i64>, String> {
+pub fn cron_next_after(
+    expr: &str,
+    tz: &str,
+    after_ms: i64,
+) -> std::result::Result<Option<i64>, String> {
     let sched = parse_cron(expr)?;
     fn next<Z: TimeZone>(s: &cron::Schedule, z: Z, after_ms: i64) -> Option<i64> {
         let dt = z.timestamp_millis_opt(after_ms).single()?;
@@ -101,7 +118,9 @@ pub fn cron_next_after(expr: &str, tz: &str, after_ms: i64) -> std::result::Resu
     if tz.trim().is_empty() {
         Ok(next(&sched, chrono::Local, after_ms))
     } else {
-        let z: chrono_tz::Tz = tz.parse().map_err(|_| format!("unknown time zone '{tz}'"))?;
+        let z: chrono_tz::Tz = tz
+            .parse()
+            .map_err(|_| format!("unknown time zone '{tz}'"))?;
         Ok(next(&sched, z, after_ms))
     }
 }
@@ -211,7 +230,13 @@ impl Scheduler {
 
     fn armed(&self) -> Vec<TaskSpec> {
         let finished = self.finished.lock().unwrap().clone();
-        self.config.snapshot().tasks.values().filter(|t| t.state == TaskState::Armed && !finished.contains(&t.id)).cloned().collect()
+        self.config
+            .snapshot()
+            .tasks
+            .values()
+            .filter(|t| t.state == TaskState::Armed && !finished.contains(&t.id))
+            .cloned()
+            .collect()
     }
 
     /// Run everything that is due now (time triggers, end dates, fuzzy retries).
@@ -256,7 +281,9 @@ impl Scheduler {
     pub async fn handle_event(&self, ev: &Event) -> Vec<TaskRun> {
         let mut runs = Vec::new();
         for task in self.armed() {
-            let Trigger::Event { name, filter } = &task.trigger else { continue };
+            let Trigger::Event { name, filter } = &task.trigger else {
+                continue;
+            };
             if OWN_EVENTS.contains(&ev.name.as_str()) && name != &ev.name {
                 continue;
             }
@@ -284,9 +311,16 @@ impl Scheduler {
         self.run_locked(task, event, st).await
     }
 
-    async fn run_locked(&self, task: &TaskSpec, event: Option<&Event>, mut st: RunState) -> TaskRun {
+    async fn run_locked(
+        &self,
+        task: &TaskSpec,
+        event: Option<&Event>,
+        mut st: RunState,
+    ) -> TaskRun {
         let now = self.clock.now_ms();
-        let event_json = event.map(|e| serde_json::to_value(e).unwrap_or_default()).unwrap_or(serde_json::Value::Null);
+        let event_json = event
+            .map(|e| serde_json::to_value(e).unwrap_or_default())
+            .unwrap_or(serde_json::Value::Null);
         let previous = st.last_result.clone();
         let mut ctx = serde_json::json!({
             "event": event_json,
@@ -303,16 +337,41 @@ impl Scheduler {
         // 1. check intent
         if !task.check.intent.is_empty() {
             let input = render_value(&task.check.input, &ctx);
-            match self.invoke_as_task(task, &task.check.intent, input, None).await {
+            match self
+                .invoke_as_task(task, &task.check.intent, input, None)
+                .await
+            {
                 Ok(out) => ctx["result"] = out,
                 Err(e) => {
                     let _ = self.db.save_task_state(&task.id, &st).await;
                     return match e.code {
-                        ErrorCode::RateLimited => self.record(task, "rate_limited", &e.message).await,
-                        ErrorCode::ApprovalRequired => {
-                            self.record(task, "error", &format!("check intent {} needs approval: {}", task.check.intent, e.message)).await
+                        ErrorCode::RateLimited => {
+                            self.record(task, "rate_limited", &e.message).await
                         }
-                        _ => self.record(task, "error", &format!("{}: {}: {}", task.check.intent, e.code.as_str(), e.message)).await,
+                        ErrorCode::ApprovalRequired => {
+                            self.record(
+                                task,
+                                "error",
+                                &format!(
+                                    "check intent {} needs approval: {}",
+                                    task.check.intent, e.message
+                                ),
+                            )
+                            .await
+                        }
+                        _ => {
+                            self.record(
+                                task,
+                                "error",
+                                &format!(
+                                    "{}: {}: {}",
+                                    task.check.intent,
+                                    e.code.as_str(),
+                                    e.message
+                                ),
+                            )
+                            .await
+                        }
                     };
                 }
             }
@@ -326,13 +385,22 @@ impl Scheduler {
         }
 
         // 3. condition
-        let matched = task.check.condition.as_ref().map(|c| evaluate(c, &ctx)).unwrap_or(true);
+        let matched = task
+            .check
+            .condition
+            .as_ref()
+            .map(|c| evaluate(c, &ctx))
+            .unwrap_or(true);
         if !task.check.intent.is_empty() {
             st.last_result = ctx["result"].clone();
         }
         let _ = self.db.save_task_state(&task.id, &st).await;
         if !matched {
-            let detail = if previous.is_null() && !task.check.intent.is_empty() { "first run: baseline recorded" } else { "condition not met" };
+            let detail = if previous.is_null() && !task.check.intent.is_empty() {
+                "first run: baseline recorded"
+            } else {
+                "condition not met"
+            };
             return self.record(task, "no_match", detail).await;
         }
 
@@ -340,20 +408,38 @@ impl Scheduler {
         if let Some(fz) = &task.fuzzy {
             match self.fuzzy_check(task, fz, &ctx).await {
                 Ok(ans) => {
-                    ctx["fuzzy"] = serde_json::json!({ "match": ans.is_match, "reason": ans.reason });
+                    ctx["fuzzy"] =
+                        serde_json::json!({ "match": ans.is_match, "reason": ans.reason });
                     if !ans.is_match {
-                        return self.record(task, "no_match", &format!("fuzzy: {}", ans.reason)).await;
+                        return self
+                            .record(task, "no_match", &format!("fuzzy: {}", ans.reason))
+                            .await;
                     }
                 }
                 Err(e) if is_unavailable(&e) => {
-                    st.pending.push(PendingFuzzy { ctx, attempts: 1, next_retry_ms: now + self.opts.fuzzy_backoff_ms, created_ms: now });
+                    st.pending.push(PendingFuzzy {
+                        ctx,
+                        attempts: 1,
+                        next_retry_ms: now + self.opts.fuzzy_backoff_ms,
+                        created_ms: now,
+                    });
                     while st.pending.len() > self.opts.max_pending {
                         st.pending.remove(0);
                     }
                     let _ = self.db.save_task_state(&task.id, &st).await;
-                    return self.record(task, "waiting_model", "model offline; the fuzzy check will retry").await;
+                    return self
+                        .record(
+                            task,
+                            "waiting_model",
+                            "model offline; the fuzzy check will retry",
+                        )
+                        .await;
                 }
-                Err(e) => return self.record(task, "error", &format!("fuzzy check failed: {}", e.message)).await,
+                Err(e) => {
+                    return self
+                        .record(task, "error", &format!("fuzzy check failed: {}", e.message))
+                        .await
+                }
             }
         }
 
@@ -366,7 +452,12 @@ impl Scheduler {
                     st.last_result = previous;
                     let _ = self.db.save_task_state(&task.id, &st).await;
                 }
-                self.record(task, "error", &format!("action failed: {}: {}", e.code.as_str(), e.message)).await
+                self.record(
+                    task,
+                    "error",
+                    &format!("action failed: {}: {}", e.code.as_str(), e.message),
+                )
+                .await
             }
         }
     }
@@ -389,14 +480,25 @@ impl Scheduler {
             match self.fuzzy_check(task, &fz, &p.ctx).await {
                 Ok(ans) => {
                     let mut ctx = p.ctx.clone();
-                    ctx["fuzzy"] = serde_json::json!({ "match": ans.is_match, "reason": ans.reason });
+                    ctx["fuzzy"] =
+                        serde_json::json!({ "match": ans.is_match, "reason": ans.reason });
                     if !ans.is_match {
-                        runs.push(self.record(task, "no_match", &format!("fuzzy (after waiting for model): {}", ans.reason)).await);
+                        runs.push(
+                            self.record(
+                                task,
+                                "no_match",
+                                &format!("fuzzy (after waiting for model): {}", ans.reason),
+                            )
+                            .await,
+                        );
                         continue;
                     }
                     match self.on_match(task, &ctx).await {
                         Ok(detail) => runs.push(self.record(task, "matched", &detail).await),
-                        Err(e) => runs.push(self.record(task, "error", &format!("action failed: {}", e.message)).await),
+                        Err(e) => runs.push(
+                            self.record(task, "error", &format!("action failed: {}", e.message))
+                                .await,
+                        ),
                     }
                     if self.is_finished(&task.id) {
                         break;
@@ -404,11 +506,18 @@ impl Scheduler {
                 }
                 Err(e) if is_unavailable(&e) => {
                     p.attempts += 1;
-                    let backoff = (self.opts.fuzzy_backoff_ms.saturating_mul(1i64 << (p.attempts - 1).min(20))).min(self.opts.fuzzy_backoff_max_ms);
+                    let backoff = (self
+                        .opts
+                        .fuzzy_backoff_ms
+                        .saturating_mul(1i64 << (p.attempts - 1).min(20)))
+                    .min(self.opts.fuzzy_backoff_max_ms);
                     p.next_retry_ms = now + backoff;
                     keep.push(p);
                 }
-                Err(e) => runs.push(self.record(task, "error", &format!("fuzzy check failed: {}", e.message)).await),
+                Err(e) => runs.push(
+                    self.record(task, "error", &format!("fuzzy check failed: {}", e.message))
+                        .await,
+                ),
             }
         }
         if self.is_finished(&task.id) {
@@ -421,40 +530,79 @@ impl Scheduler {
         runs
     }
 
-    async fn fuzzy_check(&self, task: &TaskSpec, fz: &orbit_core::FuzzyCheck, ctx: &serde_json::Value) -> Result<FuzzyAnswer> {
+    async fn fuzzy_check(
+        &self,
+        task: &TaskSpec,
+        fz: &orbit_core::FuzzyCheck,
+        ctx: &serde_json::Value,
+    ) -> Result<FuzzyAnswer> {
         let mut user = format!("Task: {}\nQuestion: {}\n", task.title, fz.question);
         let result = &ctx["result"];
         let last = &ctx["last"];
         if let Some(new) = page_text(result) {
             if let Some(old) = page_text(last) {
-                user.push_str(&format!("\nPrevious page text:\n{}\n", crate::truncate_chars(old, 3000)));
+                user.push_str(&format!(
+                    "\nPrevious page text:\n{}\n",
+                    crate::truncate_chars(old, 3000)
+                ));
             }
-            user.push_str(&format!("\nCurrent page text:\n{}\n", crate::truncate_chars(new, 3000)));
+            user.push_str(&format!(
+                "\nCurrent page text:\n{}\n",
+                crate::truncate_chars(new, 3000)
+            ));
             if let Some(d) = ctx.get("diff").and_then(|d| d.as_str()) {
-                user.push_str(&format!("\nChanged lines (- old, + new):\n{}\n", crate::truncate_chars(d, 3000)));
+                user.push_str(&format!(
+                    "\nChanged lines (- old, + new):\n{}\n",
+                    crate::truncate_chars(d, 3000)
+                ));
             }
             if let Some(t) = result.get("title").and_then(|t| t.as_str()) {
                 user.push_str(&format!("\nPage title: {t}\n"));
             }
         } else if !ctx["event"].is_null() {
             let ev = &ctx["event"];
-            user.push_str(&format!("\nNew event: {}\n", lookup(ev, "name").and_then(|n| n.as_str()).unwrap_or("")));
+            user.push_str(&format!(
+                "\nNew event: {}\n",
+                lookup(ev, "name").and_then(|n| n.as_str()).unwrap_or("")
+            ));
             if let Some(p) = ev.get("payload").and_then(|p| p.as_object()) {
                 for (k, v) in p {
                     let text = crate::condition::value_to_text(v);
-                    user.push_str(&format!("{k}: {}\n", crate::truncate_chars(&text, if k == "content_excerpt" { 2500 } else { 300 })));
+                    user.push_str(&format!(
+                        "{k}: {}\n",
+                        crate::truncate_chars(
+                            &text,
+                            if k == "content_excerpt" { 2500 } else { 300 }
+                        )
+                    ));
                 }
             }
             if !task.check.intent.is_empty() {
-                user.push_str(&format!("\nCheck result:\n{}\n", crate::truncate_chars(&result.to_string(), 3000)));
+                user.push_str(&format!(
+                    "\nCheck result:\n{}\n",
+                    crate::truncate_chars(&result.to_string(), 3000)
+                ));
             }
         } else {
-            user.push_str(&format!("\nCheck result:\n{}\n", crate::truncate_chars(&result.to_string(), 4000)));
+            user.push_str(&format!(
+                "\nCheck result:\n{}\n",
+                crate::truncate_chars(&result.to_string(), 4000)
+            ));
             if !last.is_null() {
-                user.push_str(&format!("\nPrevious result:\n{}\n", crate::truncate_chars(&last.to_string(), 2000)));
+                user.push_str(&format!(
+                    "\nPrevious result:\n{}\n",
+                    crate::truncate_chars(&last.to_string(), 2000)
+                ));
             }
         }
-        self.llm.chat_json::<FuzzyAnswer>(fz.tier, prompts::FUZZY_SYSTEM, &user, &prompts::fuzzy_schema()).await
+        self.llm
+            .chat_json::<FuzzyAnswer>(
+                fz.tier,
+                prompts::FUZZY_SYSTEM,
+                &user,
+                &prompts::fuzzy_schema(),
+            )
+            .await
     }
 
     /// Perform the action and apply the end condition. Returns a run detail.
@@ -469,7 +617,8 @@ impl Scheduler {
                     thread: format!("task-{}", task.id),
                 };
                 let summary = format!("notified: {}", n.title);
-                self.invoke_as_task(task, "orbit.notify", serde_json::to_value(&n)?, None).await?;
+                self.invoke_as_task(task, "orbit.notify", serde_json::to_value(&n)?, None)
+                    .await?;
                 summary
             }
             Action::Intent { intent, input } => {
@@ -477,18 +626,46 @@ impl Scheduler {
                 match self.invoke_as_task(task, intent, input, None).await {
                     Ok(_) => format!("ran {intent}"),
                     Err(e) if e.code == ErrorCode::ApprovalRequired => {
-                        let id = e.data.get("approval_id").and_then(|v| v.as_str()).unwrap_or_default();
+                        let id = e
+                            .data
+                            .get("approval_id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default();
                         format!("{intent} is waiting for approval {id}")
                     }
                     Err(e) => return Err(e),
                 }
             }
-            Action::AskFirst { intent, input, prompt } => {
+            Action::AskFirst {
+                intent,
+                input,
+                prompt,
+            } => {
                 let input = render_value(input, ctx);
-                let def = self.invoker.get()?.list().await.into_iter().find(|d| &d.name == intent);
-                let (title, permission) = def.map(|d| (d.title, d.permission)).unwrap_or_else(|| (intent.clone(), Permission::Write));
-                let caller = Caller::Task { task_id: task.id.clone() };
-                let a = self.gate.create_approval(&caller, intent, &title, permission, &input, Some(render(prompt, ctx))).await?;
+                let def = self
+                    .invoker
+                    .get()?
+                    .list()
+                    .await
+                    .into_iter()
+                    .find(|d| &d.name == intent);
+                let (title, permission) = def
+                    .map(|d| (d.title, d.permission))
+                    .unwrap_or_else(|| (intent.clone(), Permission::Write));
+                let caller = Caller::Task {
+                    task_id: task.id.clone(),
+                };
+                let a = self
+                    .gate
+                    .create_approval(
+                        &caller,
+                        intent,
+                        &title,
+                        permission,
+                        &input,
+                        Some(render(prompt, ctx)),
+                    )
+                    .await?;
                 format!("asked for approval {} before {intent}", a.id)
             }
         };
@@ -500,40 +677,91 @@ impl Scheduler {
 
     /// Execute a decided approval that belongs to a task (AskFirst / Intent actions).
     pub async fn resume_approval(&self, a: &Approval) -> Result<TaskRun> {
-        let task = self.config.snapshot().tasks.get(&a.task_id).cloned().unwrap_or_else(|| TaskSpec {
-            id: a.task_id.clone(),
-            title: a.task_id.clone(),
-            request: String::new(),
-            explanation: String::new(),
-            trigger: Trigger::Interval { every_secs: 3600 },
-            check: orbit_core::Check { intent: String::new(), input: serde_json::Value::Null, condition: None },
-            fuzzy: None,
-            action: Action::Notify { title: String::new(), body: String::new(), url: String::new() },
-            end: End::Never,
-            state: TaskState::Done,
-            created_ms: 0,
-            created_by: String::new(),
-        });
+        let task = self
+            .config
+            .snapshot()
+            .tasks
+            .get(&a.task_id)
+            .cloned()
+            .unwrap_or_else(|| TaskSpec {
+                id: a.task_id.clone(),
+                title: a.task_id.clone(),
+                request: String::new(),
+                explanation: String::new(),
+                trigger: Trigger::Interval { every_secs: 3600 },
+                check: orbit_core::Check {
+                    intent: String::new(),
+                    input: serde_json::Value::Null,
+                    condition: None,
+                },
+                fuzzy: None,
+                action: Action::Notify {
+                    title: String::new(),
+                    body: String::new(),
+                    url: String::new(),
+                },
+                end: End::Never,
+                state: TaskState::Done,
+                created_ms: 0,
+                created_by: String::new(),
+            });
         if a.state != ApprovalState::Approved {
-            return Ok(self.record(&task, "no_match", &format!("you declined: {}", a.summary)).await);
+            return Ok(self
+                .record(&task, "no_match", &format!("you declined: {}", a.summary))
+                .await);
         }
-        Ok(match self.invoke_as_task(&task, &a.intent, a.input.clone(), Some(a.id.clone())).await {
-            Ok(_) => self.record(&task, "matched", &format!("approved action ran: {}", a.intent)).await,
-            Err(e) => self.record(&task, "error", &format!("approved action {} failed: {}", a.intent, e.message)).await,
-        })
+        Ok(
+            match self
+                .invoke_as_task(&task, &a.intent, a.input.clone(), Some(a.id.clone()))
+                .await
+            {
+                Ok(_) => {
+                    self.record(
+                        &task,
+                        "matched",
+                        &format!("approved action ran: {}", a.intent),
+                    )
+                    .await
+                }
+                Err(e) => {
+                    self.record(
+                        &task,
+                        "error",
+                        &format!("approved action {} failed: {}", a.intent, e.message),
+                    )
+                    .await
+                }
+            },
+        )
     }
 
-    async fn invoke_as_task(&self, task: &TaskSpec, intent: &str, input: serde_json::Value, approval_id: Option<String>) -> Result<serde_json::Value> {
-        let ctx = IntentCtx { caller: Caller::Task { task_id: task.id.clone() }, approval_id };
+    async fn invoke_as_task(
+        &self,
+        task: &TaskSpec,
+        intent: &str,
+        input: serde_json::Value,
+        approval_id: Option<String>,
+    ) -> Result<serde_json::Value> {
+        let ctx = IntentCtx {
+            caller: Caller::Task {
+                task_id: task.id.clone(),
+            },
+            approval_id,
+        };
         self.invoker.get()?.invoke(ctx, intent, input).await
     }
 
-    fn is_finished(&self, id: &str) -> bool { self.finished.lock().unwrap().contains(id) }
+    fn is_finished(&self, id: &str) -> bool {
+        self.finished.lock().unwrap().contains(id)
+    }
 
     async fn finish(&self, task: &TaskSpec, why: &str) {
         self.finished.lock().unwrap().insert(task.id.clone());
         let edit = ConfigEdit {
-            ops: vec![EditOp::Set { path: vec!["tasks".into(), task.id.clone(), "state".into()], value: serde_json::json!("done") }],
+            ops: vec![EditOp::Set {
+                path: vec!["tasks".into(), task.id.clone(), "state".into()],
+                value: serde_json::json!("done"),
+            }],
             message: format!("task {} done ({why})", task.title),
         };
         if let Err(e) = self.config.edit(edit) {
@@ -546,14 +774,25 @@ impl Scheduler {
     }
 
     /// Forget in-memory end markers (e.g. when a done task is re-armed).
-    pub(crate) fn rearmed(&self, id: &str) { self.finished.lock().unwrap().remove(id); }
+    pub(crate) fn rearmed(&self, id: &str) {
+        self.finished.lock().unwrap().remove(id);
+    }
 
     async fn record(&self, task: &TaskSpec, outcome: &str, detail: &str) -> TaskRun {
-        let run = TaskRun { task_id: task.id.clone(), ts_ms: self.clock.now_ms(), outcome: outcome.into(), detail: detail.into() };
+        let run = TaskRun {
+            task_id: task.id.clone(),
+            ts_ms: self.clock.now_ms(),
+            outcome: outcome.into(),
+            detail: detail.into(),
+        };
         if let Err(e) = self.db.insert_run(&run).await {
             tracing::warn!("task run insert: {e}");
         }
-        self.events.emit(Event::new("tasks.run", &self.node_name, serde_json::to_value(&run).unwrap_or_default()));
+        self.events.emit(Event::new(
+            "tasks.run",
+            &self.node_name,
+            serde_json::to_value(&run).unwrap_or_default(),
+        ));
         run
     }
 }
@@ -578,13 +817,35 @@ mod tests {
     #[test]
     fn cron_next_in_timezone() {
         // 2026-10-29 (Thursday) 06:00 UTC = 07:00 Europe/Berlin (CET after DST end on Oct 25).
-        let base = chrono::Utc.with_ymd_and_hms(2026, 10, 29, 6, 0, 0).unwrap().timestamp_millis();
-        let next = cron_next_after("0 8 * * 1-5", "Europe/Berlin", base).unwrap().unwrap();
-        assert_eq!(next, chrono::Utc.with_ymd_and_hms(2026, 10, 29, 7, 0, 0).unwrap().timestamp_millis());
+        let base = chrono::Utc
+            .with_ymd_and_hms(2026, 10, 29, 6, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let next = cron_next_after("0 8 * * 1-5", "Europe/Berlin", base)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            next,
+            chrono::Utc
+                .with_ymd_and_hms(2026, 10, 29, 7, 0, 0)
+                .unwrap()
+                .timestamp_millis()
+        );
         // Friday 08:00 Berlin → next is Monday.
-        let fri = chrono::Utc.with_ymd_and_hms(2026, 10, 30, 7, 0, 0).unwrap().timestamp_millis();
-        let next = cron_next_after("0 8 * * Mon-Fri", "Europe/Berlin", fri).unwrap().unwrap();
-        assert_eq!(next, chrono::Utc.with_ymd_and_hms(2026, 11, 2, 7, 0, 0).unwrap().timestamp_millis());
+        let fri = chrono::Utc
+            .with_ymd_and_hms(2026, 10, 30, 7, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let next = cron_next_after("0 8 * * Mon-Fri", "Europe/Berlin", fri)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            next,
+            chrono::Utc
+                .with_ymd_and_hms(2026, 11, 2, 7, 0, 0)
+                .unwrap()
+                .timestamp_millis()
+        );
         // UTC
         let next = cron_next_after("30 * * * *", "UTC", base).unwrap().unwrap();
         assert_eq!(next, base + 30 * 60_000);
@@ -601,9 +862,16 @@ mod tests {
             "end": {"type": "never"}, "state": "armed"
         }))
         .unwrap();
-        let st = RunState { seen_ms: 1000, ..Default::default() };
+        let st = RunState {
+            seen_ms: 1000,
+            ..Default::default()
+        };
         assert_eq!(next_due(&task, &st), Some(1000));
-        let st = RunState { seen_ms: 1000, last_run_ms: 5000, ..Default::default() };
+        let st = RunState {
+            seen_ms: 1000,
+            last_run_ms: 5000,
+            ..Default::default()
+        };
         assert_eq!(next_due(&task, &st), Some(5000 + 3_600_000));
     }
 }

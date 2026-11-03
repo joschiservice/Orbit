@@ -22,7 +22,11 @@ pub enum OAuthError {
     #[error("oauth: token endpoint unreachable: {0}")]
     Http(String),
     #[error("oauth: {error}: {description}{hint}")]
-    Rejected { error: String, description: String, hint: String },
+    Rejected {
+        error: String,
+        description: String,
+        hint: String,
+    },
     #[error("oauth: invalid token response: {0}")]
     Invalid(String),
     #[error("oauth: {0}")]
@@ -41,12 +45,18 @@ impl Pkce {
         use rand::Rng;
         const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
         let mut rng = rand::thread_rng();
-        let verifier: String = (0..64).map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char).collect();
+        let verifier: String = (0..64)
+            .map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char)
+            .collect();
         Self::from_verifier(verifier)
     }
     pub fn from_verifier(verifier: String) -> Self {
-        let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier.as_bytes()));
-        Pkce { verifier, challenge }
+        let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(sha2::Sha256::digest(verifier.as_bytes()));
+        Pkce {
+            verifier,
+            challenge,
+        }
     }
 }
 
@@ -64,7 +74,13 @@ pub fn random_state() -> String {
 }
 
 /// Google's consent URL for the installed-app flow.
-pub fn consent_url(client_id: &str, redirect_uri: &str, pkce: &Pkce, state: &str, login_hint: &str) -> String {
+pub fn consent_url(
+    client_id: &str,
+    redirect_uri: &str,
+    pkce: &Pkce,
+    state: &str,
+    login_hint: &str,
+) -> String {
     let mut u = url::Url::parse(GOOGLE_AUTH_URL).expect("static url");
     u.query_pairs_mut()
         .append_pair("client_id", client_id)
@@ -97,10 +113,22 @@ pub struct TokenResponse {
     pub token_type: Option<String>,
 }
 
-async fn token_request(http: &reqwest::Client, token_url: &str, form: &[(&str, &str)]) -> Result<TokenResponse, OAuthError> {
-    let resp = http.post(token_url).form(form).send().await.map_err(|e| OAuthError::Http(e.to_string()))?;
+async fn token_request(
+    http: &reqwest::Client,
+    token_url: &str,
+    form: &[(&str, &str)],
+) -> Result<TokenResponse, OAuthError> {
+    let resp = http
+        .post(token_url)
+        .form(form)
+        .send()
+        .await
+        .map_err(|e| OAuthError::Http(e.to_string()))?;
     let status = resp.status();
-    let text = resp.text().await.map_err(|e| OAuthError::Http(e.to_string()))?;
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| OAuthError::Http(e.to_string()))?;
     if !status.is_success() {
         #[derive(Deserialize, Default)]
         struct Err {
@@ -110,17 +138,27 @@ async fn token_request(http: &reqwest::Client, token_url: &str, form: &[(&str, &
             error_description: String,
         }
         let e: Err = serde_json::from_str(&text).unwrap_or_default();
-        let error = if e.error.is_empty() { format!("HTTP {status}") } else { e.error };
+        let error = if e.error.is_empty() {
+            format!("HTTP {status}")
+        } else {
+            e.error
+        };
         let hint = if error == "invalid_grant" {
             " (the refresh token expired or was revoked; if the OAuth consent screen is in \"Testing\" mode Google expires refresh tokens after 7 days: set it to \"In production\" and run `orbit mail account add … --oauth` again)".to_string()
         } else if error == "invalid_client" {
-            " (check the OAuth client id and secret; the client must be of type \"Desktop app\")".to_string()
+            " (check the OAuth client id and secret; the client must be of type \"Desktop app\")"
+                .to_string()
         } else {
             String::new()
         };
-        return Err(OAuthError::Rejected { error, description: e.error_description, hint });
+        return Err(OAuthError::Rejected {
+            error,
+            description: e.error_description,
+            hint,
+        });
     }
-    let t: TokenResponse = serde_json::from_str(&text).map_err(|e| OAuthError::Invalid(e.to_string()))?;
+    let t: TokenResponse =
+        serde_json::from_str(&text).map_err(|e| OAuthError::Invalid(e.to_string()))?;
     if t.access_token.is_empty() {
         return Err(OAuthError::Invalid("no access_token".into()));
     }
@@ -158,7 +196,11 @@ pub async fn refresh(
     client_secret: &str,
     refresh_token: &str,
 ) -> Result<TokenResponse, OAuthError> {
-    let mut form = vec![("grant_type", "refresh_token"), ("refresh_token", refresh_token), ("client_id", client_id)];
+    let mut form = vec![
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token),
+        ("client_id", client_id),
+    ];
     if !client_secret.is_empty() {
         form.push(("client_secret", client_secret));
     }
@@ -186,8 +228,15 @@ impl TokenSource {
             client_id: creds.client_id.clone(),
             client_secret: creds.client_secret.clone(),
             refresh_token: creds.refresh_token.clone(),
-            token_url: if creds.token_url.is_empty() { GOOGLE_TOKEN_URL.into() } else { creds.token_url.clone() },
-            http: reqwest::Client::builder().timeout(Duration::from_secs(30)).build().unwrap_or_default(),
+            token_url: if creds.token_url.is_empty() {
+                GOOGLE_TOKEN_URL.into()
+            } else {
+                creds.token_url.clone()
+            },
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .unwrap_or_default(),
             cached: tokio::sync::Mutex::new(None),
         }
     }
@@ -200,7 +249,14 @@ impl TokenSource {
                 return Ok(t.clone());
             }
         }
-        let t = refresh(&self.http, &self.token_url, &self.client_id, &self.client_secret, &self.refresh_token).await?;
+        let t = refresh(
+            &self.http,
+            &self.token_url,
+            &self.client_id,
+            &self.client_secret,
+            &self.refresh_token,
+        )
+        .await?;
         let exp = Instant::now() + Duration::from_secs(t.expires_in.unwrap_or(3600));
         *g = Some((t.access_token.clone(), exp));
         Ok(t.access_token)
@@ -223,17 +279,28 @@ impl Loopback {
     pub async fn bind(port: u16) -> std::io::Result<Self> {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
         let port = listener.local_addr()?.port();
-        Ok(Loopback { listener, redirect_uri: format!("http://127.0.0.1:{port}") })
+        Ok(Loopback {
+            listener,
+            redirect_uri: format!("http://127.0.0.1:{port}"),
+        })
     }
 
     /// Wait for the browser's redirect and return the authorization code. Requests whose
     /// `state` does not match are answered with an error page and ignored.
-    pub async fn wait_for_code(&self, state: &str, timeout: Duration) -> Result<String, OAuthError> {
+    pub async fn wait_for_code(
+        &self,
+        state: &str,
+        timeout: Duration,
+    ) -> Result<String, OAuthError> {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             let accepted = tokio::time::timeout_at(deadline, self.listener.accept())
                 .await
-                .map_err(|_| OAuthError::Flow("timed out waiting for the browser (no redirect received)".into()))?;
+                .map_err(|_| {
+                    OAuthError::Flow(
+                        "timed out waiting for the browser (no redirect received)".into(),
+                    )
+                })?;
             let (mut sock, _) = accepted.map_err(|e| OAuthError::Flow(e.to_string()))?;
             let mut buf = vec![0u8; 8192];
             let n = match tokio::time::timeout(Duration::from_secs(10), sock.read(&mut buf)).await {
@@ -241,20 +308,44 @@ impl Loopback {
                 _ => continue,
             };
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
-            let target = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/").to_string();
+            let target = req
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+                .unwrap_or("/")
+                .to_string();
             let u = match url::Url::parse(&format!("http://127.0.0.1{target}")) {
                 Ok(u) => u,
                 Err(_) => continue,
             };
-            let q: std::collections::HashMap<String, String> = u.query_pairs().into_owned().collect();
+            let q: std::collections::HashMap<String, String> =
+                u.query_pairs().into_owned().collect();
             let (ok, body, result) = if let Some(err) = q.get("error") {
-                (false, format!("Authorization failed: {err}. You can close this tab."), Some(Err(OAuthError::Flow(format!("authorization denied: {err}")))))
+                (
+                    false,
+                    format!("Authorization failed: {err}. You can close this tab."),
+                    Some(Err(OAuthError::Flow(format!(
+                        "authorization denied: {err}"
+                    )))),
+                )
             } else if q.get("state").map(String::as_str) != Some(state) {
-                (false, "Unexpected request (state mismatch).".to_string(), None)
+                (
+                    false,
+                    "Unexpected request (state mismatch).".to_string(),
+                    None,
+                )
             } else if let Some(code) = q.get("code") {
-                (true, "Orbit received the authorization. You can close this tab.".to_string(), Some(Ok(code.clone())))
+                (
+                    true,
+                    "Orbit received the authorization. You can close this tab.".to_string(),
+                    Some(Ok(code.clone())),
+                )
             } else {
-                (false, "No authorization code in the request.".to_string(), None)
+                (
+                    false,
+                    "No authorization code in the request.".to_string(),
+                    None,
+                )
             };
             let status = if ok { "200 OK" } else { "400 Bad Request" };
             let html = format!("<!doctype html><meta charset=utf-8><title>Orbit</title><p style=\"font-family:sans-serif\">{body}</p>");
@@ -282,14 +373,38 @@ pub async fn installed_app_flow(
     timeout: Duration,
     show_url: impl FnOnce(&str),
 ) -> Result<TokenResponse, OAuthError> {
-    let lb = Loopback::bind(0).await.map_err(|e| OAuthError::Flow(format!("cannot listen on 127.0.0.1: {e}")))?;
+    let lb = Loopback::bind(0)
+        .await
+        .map_err(|e| OAuthError::Flow(format!("cannot listen on 127.0.0.1: {e}")))?;
     let pkce = Pkce::new();
     let state = random_state();
-    show_url(&consent_url(client_id, &lb.redirect_uri, &pkce, &state, login_hint));
+    show_url(&consent_url(
+        client_id,
+        &lb.redirect_uri,
+        &pkce,
+        &state,
+        login_hint,
+    ));
     let code = lb.wait_for_code(&state, timeout).await?;
-    let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().map_err(|e| OAuthError::Http(e.to_string()))?;
-    let url = if token_url.is_empty() { GOOGLE_TOKEN_URL } else { token_url };
-    let t = exchange_code(&http, url, client_id, client_secret, &code, &pkce.verifier, &lb.redirect_uri).await?;
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| OAuthError::Http(e.to_string()))?;
+    let url = if token_url.is_empty() {
+        GOOGLE_TOKEN_URL
+    } else {
+        token_url
+    };
+    let t = exchange_code(
+        &http,
+        url,
+        client_id,
+        client_secret,
+        &code,
+        &pkce.verifier,
+        &lb.redirect_uri,
+    )
+    .await?;
     if t.refresh_token.as_deref().unwrap_or("").is_empty() {
         return Err(OAuthError::Flow(
             "Google returned no refresh token. Remove Orbit's access at https://myaccount.google.com/permissions and run the command again.".into(),
@@ -303,8 +418,15 @@ pub async fn installed_app_flow(
 pub fn parse_client_file(text: &str) -> (Option<String>, String) {
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
         let inner = v.get("installed").or_else(|| v.get("web")).unwrap_or(&v);
-        let id = inner.get("client_id").and_then(|x| x.as_str()).map(String::from);
-        let secret = inner.get("client_secret").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+        let id = inner
+            .get("client_id")
+            .and_then(|x| x.as_str())
+            .map(String::from);
+        let secret = inner
+            .get("client_secret")
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string();
         return (id, secret);
     }
     (None, text.trim().to_string())
@@ -318,8 +440,17 @@ mod tests {
     #[test]
     fn client_files() {
         let j = r#"{"installed":{"client_id":"123.apps.googleusercontent.com","client_secret":"GOCSPX-abc","redirect_uris":["http://localhost"]}}"#;
-        assert_eq!(parse_client_file(j), (Some("123.apps.googleusercontent.com".into()), "GOCSPX-abc".into()));
-        assert_eq!(parse_client_file("GOCSPX-xyz\n"), (None, "GOCSPX-xyz".into()));
+        assert_eq!(
+            parse_client_file(j),
+            (
+                Some("123.apps.googleusercontent.com".into()),
+                "GOCSPX-abc".into()
+            )
+        );
+        assert_eq!(
+            parse_client_file("GOCSPX-xyz\n"),
+            (None, "GOCSPX-xyz".into())
+        );
     }
 
     #[tokio::test]
@@ -336,14 +467,25 @@ mod tests {
             .mount(&server)
             .await;
         // Play the browser: follow the consent URL's redirect_uri with a code.
-        let t = installed_app_flow("cid", "sec", "me@gmail.com", &format!("{}/token", server.uri()), Duration::from_secs(10), |consent| {
-            let u = url::Url::parse(consent).unwrap();
-            let q: std::collections::HashMap<String, String> = u.query_pairs().into_owned().collect();
-            let redirect = format!("{}/?code=4%2Fgranted&state={}", q["redirect_uri"], q["state"]);
-            tokio::spawn(async move {
-                let _ = reqwest::get(redirect).await;
-            });
-        })
+        let t = installed_app_flow(
+            "cid",
+            "sec",
+            "me@gmail.com",
+            &format!("{}/token", server.uri()),
+            Duration::from_secs(10),
+            |consent| {
+                let u = url::Url::parse(consent).unwrap();
+                let q: std::collections::HashMap<String, String> =
+                    u.query_pairs().into_owned().collect();
+                let redirect = format!(
+                    "{}/?code=4%2Fgranted&state={}",
+                    q["redirect_uri"], q["state"]
+                );
+                tokio::spawn(async move {
+                    let _ = reqwest::get(redirect).await;
+                });
+            },
+        )
         .await
         .unwrap();
         assert_eq!(t.refresh_token.as_deref(), Some("1//r"));
@@ -361,7 +503,10 @@ mod tests {
 
     #[test]
     fn xoauth2() {
-        let s = xoauth2_string("someuser@example.com", "ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg");
+        let s = xoauth2_string(
+            "someuser@example.com",
+            "ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg",
+        );
         assert_eq!(s, "user=someuser@example.com\x01auth=Bearer ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg\x01\x01");
         // The example from Google's XOAUTH2 documentation, base64-encoded.
         let b64 = base64::engine::general_purpose::STANDARD.encode(s);
@@ -374,7 +519,13 @@ mod tests {
     #[test]
     fn consent() {
         let p = Pkce::from_verifier("v".repeat(43));
-        let u = consent_url("cid.apps.googleusercontent.com", "http://127.0.0.1:5555", &p, "st", "me@gmail.com");
+        let u = consent_url(
+            "cid.apps.googleusercontent.com",
+            "http://127.0.0.1:5555",
+            &p,
+            "st",
+            "me@gmail.com",
+        );
         let parsed = url::Url::parse(&u).unwrap();
         let q: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
         assert_eq!(q["scope"], "https://mail.google.com/");
@@ -412,7 +563,17 @@ mod tests {
             .await;
         let http = reqwest::Client::new();
         let url = format!("{}/token", server.uri());
-        let t = exchange_code(&http, &url, "cid", "csecret", "4/code", "verif", "http://127.0.0.1:1").await.unwrap();
+        let t = exchange_code(
+            &http,
+            &url,
+            "cid",
+            "csecret",
+            "4/code",
+            "verif",
+            "http://127.0.0.1:1",
+        )
+        .await
+        .unwrap();
         assert_eq!(t.refresh_token.as_deref(), Some("1//refresh"));
         let src = TokenSource::new(&crate::account::OAuthCreds {
             client_id: "cid".into(),
@@ -435,9 +596,22 @@ mod tests {
             })))
             .mount(&server)
             .await;
-        let e = refresh(&reqwest::Client::new(), &format!("{}/token", server.uri()), "c", "s", "r").await.unwrap_err();
+        let e = refresh(
+            &reqwest::Client::new(),
+            &format!("{}/token", server.uri()),
+            "c",
+            "s",
+            "r",
+        )
+        .await
+        .unwrap_err();
         let msg = e.to_string();
-        assert!(msg.contains("invalid_grant") && msg.contains("7 days") && msg.contains("In production"), "{msg}");
+        assert!(
+            msg.contains("invalid_grant")
+                && msg.contains("7 days")
+                && msg.contains("In production"),
+            "{msg}"
+        );
     }
 
     #[tokio::test]
@@ -447,9 +621,15 @@ mod tests {
         let t = tokio::spawn(async move {
             // A request with the wrong state is ignored.
             let _ = reqwest::get(format!("{uri}/?state=wrong&code=x")).await;
-            reqwest::get(format!("{uri}/?state=s1&code=4%2Fabc&scope=x")).await.unwrap().status()
+            reqwest::get(format!("{uri}/?state=s1&code=4%2Fabc&scope=x"))
+                .await
+                .unwrap()
+                .status()
         });
-        let code = lb.wait_for_code("s1", Duration::from_secs(5)).await.unwrap();
+        let code = lb
+            .wait_for_code("s1", Duration::from_secs(5))
+            .await
+            .unwrap();
         assert_eq!(code, "4/abc");
         assert_eq!(t.await.unwrap(), 200);
     }

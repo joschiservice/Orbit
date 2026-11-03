@@ -1093,7 +1093,11 @@ async fn run(opt: Opt) -> Result<()> {
             }
         }
         Cmd::Ambient => {
-            let r = cli()?.anchor().await?.rpc("ambient.feed", json!({})).await?;
+            let r = cli()?
+                .anchor()
+                .await?
+                .rpc("ambient.feed", json!({}))
+                .await?;
             if json_out {
                 pretty(&r);
             } else {
@@ -1116,7 +1120,10 @@ async fn run(opt: Opt) -> Result<()> {
                 let r = cli
                     .anchor()
                     .await?
-                    .rpc("nasa.set_key", json!({ "key": key.trim(), "secret": secret }))
+                    .rpc(
+                        "nasa.set_key",
+                        json!({ "key": key.trim(), "secret": secret }),
+                    )
                     .await?;
                 let ops = ids
                     .iter()

@@ -100,14 +100,22 @@ fn lex(q: &str) -> Result<Vec<Tok>, QueryError> {
             }
             _ => {
                 let start = i;
-                while i < chars.len() && !chars[i].is_whitespace() && !matches!(chars[i], '(' | ')' | '"' | '{' | '}') {
+                while i < chars.len()
+                    && !chars[i].is_whitespace()
+                    && !matches!(chars[i], '(' | ')' | '"' | '{' | '}')
+                {
                     if chars[i] == ':' {
                         break;
                     }
                     i += 1;
                 }
                 let word: String = chars[start..i].iter().collect();
-                if i < chars.len() && chars[i] == ':' && !word.is_empty() && i + 1 < chars.len() && !chars[i + 1].is_whitespace() {
+                if i < chars.len()
+                    && chars[i] == ':'
+                    && !word.is_empty()
+                    && i + 1 < chars.len()
+                    && !chars[i + 1].is_whitespace()
+                {
                     i += 1;
                     let field = word.to_ascii_lowercase();
                     if chars[i] == '"' {
@@ -115,7 +123,10 @@ fn lex(q: &str) -> Result<Vec<Tok>, QueryError> {
                         out.push(Tok::Word(Some(field), v, true));
                     } else {
                         let vs = i;
-                        while i < chars.len() && !chars[i].is_whitespace() && !matches!(chars[i], '(' | ')' | '"' | '{' | '}') {
+                        while i < chars.len()
+                            && !chars[i].is_whitespace()
+                            && !matches!(chars[i], '(' | ')' | '"' | '{' | '}')
+                        {
                             i += 1;
                         }
                         let v: String = chars[vs..i].iter().collect();
@@ -124,7 +135,10 @@ fn lex(q: &str) -> Result<Vec<Tok>, QueryError> {
                 } else {
                     // A ':' not followed by a value stays part of the word.
                     let mut w = word;
-                    while i < chars.len() && !chars[i].is_whitespace() && !matches!(chars[i], '(' | ')' | '"' | '{' | '}') {
+                    while i < chars.len()
+                        && !chars[i].is_whitespace()
+                        && !matches!(chars[i], '(' | ')' | '"' | '{' | '}')
+                    {
                         w.push(chars[i]);
                         i += 1;
                     }
@@ -152,14 +166,20 @@ pub fn parse_date(s: &str) -> Option<NaiveDate> {
     if parts.len() != 3 {
         return None;
     }
-    NaiveDate::from_ymd_opt(parts[0].parse().ok()?, parts[1].parse().ok()?, parts[2].parse().ok()?)
+    NaiveDate::from_ymd_opt(
+        parts[0].parse().ok()?,
+        parts[1].parse().ok()?,
+        parts[2].parse().ok()?,
+    )
 }
 
 /// Start of a local calendar day in ms.
 pub fn day_start_ms(d: NaiveDate) -> i64 {
     let naive = d.and_hms_opt(0, 0, 0).expect("midnight");
     match chrono::Local.from_local_datetime(&naive) {
-        chrono::LocalResult::Single(t) | chrono::LocalResult::Ambiguous(t, _) => t.timestamp_millis(),
+        chrono::LocalResult::Single(t) | chrono::LocalResult::Ambiguous(t, _) => {
+            t.timestamp_millis()
+        }
         chrono::LocalResult::None => naive.and_utc().timestamp_millis(),
     }
 }
@@ -181,7 +201,12 @@ pub fn parse_age(s: &str) -> Option<i64> {
     n.checked_mul(ms)
 }
 
-fn term_for(field: Option<&str>, value: &str, quoted: bool, now_ms: i64) -> Result<Node, QueryError> {
+fn term_for(
+    field: Option<&str>,
+    value: &str,
+    quoted: bool,
+    now_ms: i64,
+) -> Result<Node, QueryError> {
     let v = value.trim().to_string();
     // `*` (models write it for "all mail") matches everything: newest first.
     if field.is_none() && !quoted && !v.is_empty() && v.chars().all(|c| c == '*') {
@@ -204,26 +229,42 @@ fn term_for(field: Option<&str>, value: &str, quoted: bool, now_ms: i64) -> Resu
         Some("filename") => Term::Filename(v),
         Some("has") => match v.to_ascii_lowercase().as_str() {
             "attachment" | "attachments" => Term::HasAttachment,
-            other => return Err(QueryError(format!("unsupported has:{other} (only has:attachment)"))),
+            other => {
+                return Err(QueryError(format!(
+                    "unsupported has:{other} (only has:attachment)"
+                )))
+            }
         },
         Some("is") => match v.to_ascii_lowercase().as_str() {
             "deleted" => Term::Deleted,
-            other => return Err(QueryError(format!("unsupported is:{other} (only is:deleted)"))),
+            other => {
+                return Err(QueryError(format!(
+                    "unsupported is:{other} (only is:deleted)"
+                )))
+            }
         },
         Some("before") | Some("after") => {
-            let d = parse_date(&v).ok_or_else(|| QueryError(format!("bad date {v:?} (use YYYY/MM/DD or YYYY-MM-DD)")))?;
+            let d = parse_date(&v).ok_or_else(|| {
+                QueryError(format!("bad date {v:?} (use YYYY/MM/DD or YYYY-MM-DD)"))
+            })?;
             if field == Some("before") {
                 Term::Before(day_start_ms(d))
             } else {
                 Term::After(day_start_ms(d))
             }
         }
-        Some("newer_than") | Some("newer") => {
-            Term::After(now_ms - parse_age(&v).ok_or_else(|| QueryError(format!("bad age {v:?} (use e.g. 7d, 2w, 3m, 1y)")))?)
-        }
-        Some("older_than") | Some("older") => {
-            Term::Before(now_ms - parse_age(&v).ok_or_else(|| QueryError(format!("bad age {v:?} (use e.g. 7d, 2w, 3m, 1y)")))?)
-        }
+        Some("newer_than") | Some("newer") => Term::After(
+            now_ms
+                - parse_age(&v).ok_or_else(|| {
+                    QueryError(format!("bad age {v:?} (use e.g. 7d, 2w, 3m, 1y)"))
+                })?,
+        ),
+        Some("older_than") | Some("older") => Term::Before(
+            now_ms
+                - parse_age(&v).ok_or_else(|| {
+                    QueryError(format!("bad age {v:?} (use e.g. 7d, 2w, 3m, 1y)"))
+                })?,
+        ),
         // Unknown operator: search the literal text.
         Some(f) => Term::Text(format!("{f}:{v}")),
     };
@@ -252,7 +293,11 @@ impl Parser {
             }
             items.push(self.or_expr(depth)?);
         }
-        Ok(if items.len() == 1 { items.pop().unwrap() } else { Node::And(items) })
+        Ok(if items.len() == 1 {
+            items.pop().unwrap()
+        } else {
+            Node::And(items)
+        })
     }
     fn or_expr(&mut self, depth: usize) -> Result<Node, QueryError> {
         let mut items = vec![self.unary(depth)?];
@@ -263,7 +308,11 @@ impl Parser {
             }
             items.push(self.unary(depth)?);
         }
-        Ok(if items.len() == 1 { items.pop().unwrap() } else { Node::Or(items) })
+        Ok(if items.len() == 1 {
+            items.pop().unwrap()
+        } else {
+            Node::Or(items)
+        })
     }
     fn unary(&mut self, depth: usize) -> Result<Node, QueryError> {
         match self.peek().cloned() {
@@ -296,7 +345,11 @@ impl Parser {
 /// Parse a query; `now_ms` anchors `newer_than`/`older_than`.
 pub fn parse_at(q: &str, now_ms: i64) -> Result<Node, QueryError> {
     let toks = lex(q)?;
-    let mut p = Parser { toks, pos: 0, now_ms };
+    let mut p = Parser {
+        toks,
+        pos: 0,
+        now_ms,
+    };
     Ok(simplify(p.and_expr(0)?))
 }
 
@@ -321,7 +374,11 @@ fn simplify(n: Node) -> Node {
             }
         }
         Node::Or(v) => {
-            let v: Vec<Node> = v.into_iter().map(simplify).filter(|c| *c != Node::And(vec![])).collect();
+            let v: Vec<Node> = v
+                .into_iter()
+                .map(simplify)
+                .filter(|c| *c != Node::And(vec![]))
+                .collect();
             match v.len() {
                 0 => Node::And(vec![]),
                 1 => v.into_iter().next().unwrap(),
@@ -429,7 +486,13 @@ impl Node {
 }
 
 fn imap_date(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local).format("%d-%b-%Y").to_string()).unwrap_or_default()
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%d-%b-%Y")
+                .to_string()
+        })
+        .unwrap_or_default()
 }
 
 /// Translate to IMAP `SEARCH` criteria (RFC 3501). Terms without an IMAP equivalent
@@ -468,20 +531,36 @@ pub fn to_imap_search(n: &Node, literal_plus: bool) -> Option<String> {
                 Term::Subject(w) => Some(format!("SUBJECT {}", s(w, lp))),
                 Term::After(ms) => Some(format!("SINCE {}", imap_date(*ms))),
                 Term::Before(ms) => Some(format!("BEFORE {}", imap_date(*ms))),
-                Term::Label(_) | Term::Account(_) | Term::HasAttachment | Term::Filename(_) | Term::Deleted => None,
+                Term::Label(_)
+                | Term::Account(_)
+                | Term::HasAttachment
+                | Term::Filename(_)
+                | Term::Deleted => None,
             },
         }
     }
     let c = rec(n, literal_plus)?;
-    let c = c.strip_prefix('(').and_then(|x| x.strip_suffix(')')).filter(|_| matches!(n, Node::And(_))).map(String::from).unwrap_or(c);
+    let c = c
+        .strip_prefix('(')
+        .and_then(|x| x.strip_suffix(')'))
+        .filter(|_| matches!(n, Node::And(_)))
+        .map(String::from)
+        .unwrap_or(c);
     let needs_charset = !c.is_ascii();
-    Some(if needs_charset { format!("CHARSET UTF-8 {c}") } else { c })
+    Some(if needs_charset {
+        format!("CHARSET UTF-8 {c}")
+    } else {
+        c
+    })
 }
 
 /// The query as Gmail's own search syntax (`X-GM-RAW`): the user's text minus the
 /// Orbit-only `account:` operator.
 pub fn to_gmail_raw(q: &str) -> String {
-    q.split_whitespace().filter(|w| !w.to_ascii_lowercase().starts_with("account:")).collect::<Vec<_>>().join(" ")
+    q.split_whitespace()
+        .filter(|w| !w.to_ascii_lowercase().starts_with("account:"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -512,8 +591,20 @@ mod tests {
     #[test]
     fn free_text_and_phrases() {
         assert_eq!(p("hello"), t(Term::Text("hello".into())));
-        assert_eq!(p("hello world"), Node::And(vec![t(Term::Text("hello".into())), t(Term::Text("world".into()))]));
-        assert_eq!(p("\"tax return\" 2024"), Node::And(vec![t(Term::Phrase("tax return".into())), t(Term::Text("2024".into()))]));
+        assert_eq!(
+            p("hello world"),
+            Node::And(vec![
+                t(Term::Text("hello".into())),
+                t(Term::Text("world".into()))
+            ])
+        );
+        assert_eq!(
+            p("\"tax return\" 2024"),
+            Node::And(vec![
+                t(Term::Phrase("tax return".into())),
+                t(Term::Text("2024".into()))
+            ])
+        );
         assert!(p("").is_empty());
         assert!(p("*").is_empty());
         assert_eq!(p("* from:anna"), t(Term::From("anna".into())));
@@ -533,7 +624,13 @@ mod tests {
             ])
         );
         assert_eq!(p("in:inbox"), t(Term::Label("inbox".into())));
-        assert_eq!(p("filename:pdf account:me"), Node::And(vec![t(Term::Filename("pdf".into())), t(Term::Account("me".into()))]));
+        assert_eq!(
+            p("filename:pdf account:me"),
+            Node::And(vec![
+                t(Term::Filename("pdf".into())),
+                t(Term::Account("me".into()))
+            ])
+        );
         assert_eq!(p("To:bob"), t(Term::To("bob".into())));
         assert_eq!(p("cc:carol"), t(Term::Cc("carol".into())));
         // Unknown operators are plain text.
@@ -554,14 +651,26 @@ mod tests {
         assert_eq!(p("newer_than:12h"), t(Term::After(NOW - 12 * 3_600_000)));
         assert!(parse_at("after:yesterday", NOW).is_err());
         assert!(parse_at("newer_than:7x", NOW).is_err());
-        assert_eq!(parse_date("1388552400"), NaiveDate::from_ymd_opt(2014, 1, 1));
+        assert_eq!(
+            parse_date("1388552400"),
+            NaiveDate::from_ymd_opt(2014, 1, 1)
+        );
     }
 
     #[test]
     fn negation_or_grouping() {
-        assert_eq!(p("-spam"), Node::Not(Box::new(t(Term::Text("spam".into())))));
-        assert_eq!(p("-from:noreply"), Node::Not(Box::new(t(Term::From("noreply".into())))));
-        assert_eq!(p("a OR b"), Node::Or(vec![t(Term::Text("a".into())), t(Term::Text("b".into()))]));
+        assert_eq!(
+            p("-spam"),
+            Node::Not(Box::new(t(Term::Text("spam".into()))))
+        );
+        assert_eq!(
+            p("-from:noreply"),
+            Node::Not(Box::new(t(Term::From("noreply".into()))))
+        );
+        assert_eq!(
+            p("a OR b"),
+            Node::Or(vec![t(Term::Text("a".into())), t(Term::Text("b".into()))])
+        );
         // OR binds tighter than AND.
         assert_eq!(
             p("x a OR b y"),
@@ -579,9 +688,23 @@ mod tests {
             ])
         );
         // lower-case "or" is a word; a hyphen inside a word is kept.
-        assert_eq!(p("this or that"), Node::And(vec![t(Term::Text("this".into())), t(Term::Text("or".into())), t(Term::Text("that".into()))]));
+        assert_eq!(
+            p("this or that"),
+            Node::And(vec![
+                t(Term::Text("this".into())),
+                t(Term::Text("or".into())),
+                t(Term::Text("that".into()))
+            ])
+        );
         assert_eq!(p("e-mail"), t(Term::Text("e-mail".into())));
-        assert_eq!(p("a - b"), Node::And(vec![t(Term::Text("a".into())), t(Term::Text("-".into())), t(Term::Text("b".into()))]));
+        assert_eq!(
+            p("a - b"),
+            Node::And(vec![
+                t(Term::Text("a".into())),
+                t(Term::Text("-".into())),
+                t(Term::Text("b".into()))
+            ])
+        );
         assert!(p("unbalanced ) (x").has_free_text());
     }
 
@@ -592,23 +715,53 @@ mod tests {
         assert!(n.has_free_text());
         assert_eq!(n.lower_date_bound(), Some(NOW - 30 * 86_400_000));
         assert!(!p("from:x -foo").has_free_text());
-        assert_eq!(to_gmail_raw("account:me from:bob has:attachment"), "from:bob has:attachment");
+        assert_eq!(
+            to_gmail_raw("account:me from:bob has:attachment"),
+            "from:bob has:attachment"
+        );
     }
 
     #[test]
     fn imap_translation() {
-        assert_eq!(to_imap_search(&p("invoice"), false).unwrap(), "TEXT \"invoice\"");
-        assert_eq!(to_imap_search(&p("from:bob subject:report"), false).unwrap(), "FROM \"bob\" SUBJECT \"report\"");
-        assert_eq!(to_imap_search(&p("a OR b"), false).unwrap(), "OR TEXT \"a\" TEXT \"b\"");
-        assert_eq!(to_imap_search(&p("a OR b OR c"), false).unwrap(), "OR OR TEXT \"a\" TEXT \"b\" TEXT \"c\"");
-        assert_eq!(to_imap_search(&p("-spam x"), false).unwrap(), "NOT TEXT \"spam\" TEXT \"x\"");
+        assert_eq!(
+            to_imap_search(&p("invoice"), false).unwrap(),
+            "TEXT \"invoice\""
+        );
+        assert_eq!(
+            to_imap_search(&p("from:bob subject:report"), false).unwrap(),
+            "FROM \"bob\" SUBJECT \"report\""
+        );
+        assert_eq!(
+            to_imap_search(&p("a OR b"), false).unwrap(),
+            "OR TEXT \"a\" TEXT \"b\""
+        );
+        assert_eq!(
+            to_imap_search(&p("a OR b OR c"), false).unwrap(),
+            "OR OR TEXT \"a\" TEXT \"b\" TEXT \"c\""
+        );
+        assert_eq!(
+            to_imap_search(&p("-spam x"), false).unwrap(),
+            "NOT TEXT \"spam\" TEXT \"x\""
+        );
         let d = to_imap_search(&p("after:2024/01/31 before:2024/03/01"), false).unwrap();
         assert_eq!(d, "SINCE 31-Jan-2024 BEFORE 01-Mar-2024");
-        assert_eq!(to_imap_search(&p("to:bob"), false).unwrap(), "OR TO \"bob\" CC \"bob\"");
+        assert_eq!(
+            to_imap_search(&p("to:bob"), false).unwrap(),
+            "OR TO \"bob\" CC \"bob\""
+        );
         assert_eq!(to_imap_search(&p("label:x has:attachment"), false), None);
         assert_eq!(to_imap_search(&p("label:x OR foo"), false), None);
-        assert_eq!(to_imap_search(&p("Kündigung"), true).unwrap(), "CHARSET UTF-8 TEXT {10+}\r\nKündigung");
-        assert_eq!(to_imap_search(&p("(a b) c"), false).unwrap(), "TEXT \"a\" TEXT \"b\" TEXT \"c\"");
-        assert_eq!(to_imap_search(&p("x (a OR b c)"), false).unwrap(), "TEXT \"x\" OR TEXT \"a\" TEXT \"b\" TEXT \"c\"");
+        assert_eq!(
+            to_imap_search(&p("Kündigung"), true).unwrap(),
+            "CHARSET UTF-8 TEXT {10+}\r\nKündigung"
+        );
+        assert_eq!(
+            to_imap_search(&p("(a b) c"), false).unwrap(),
+            "TEXT \"a\" TEXT \"b\" TEXT \"c\""
+        );
+        assert_eq!(
+            to_imap_search(&p("x (a OR b c)"), false).unwrap(),
+            "TEXT \"x\" OR TEXT \"a\" TEXT \"b\" TEXT \"c\""
+        );
     }
 }

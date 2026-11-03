@@ -16,7 +16,9 @@ use crate::peers::NodePeer;
 use crate::Client;
 use futures::future::join_all;
 use futures::StreamExt;
-use orbit_core::{Caller, ConfigEdit, EditOp, ErrorCode, IntentDef, OrbitError, Result, RunState, ServiceState};
+use orbit_core::{
+    Caller, ConfigEdit, EditOp, ErrorCode, IntentDef, OrbitError, Result, RunState, ServiceState,
+};
 use orbit_net::NodeConn;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -39,13 +41,18 @@ fn params<T: serde::de::DeserializeOwned>(v: Value) -> Result<T> {
 }
 
 fn not_enrolled() -> OrbitError {
-    OrbitError::new(ErrorCode::Unauthenticated, "this device is not enrolled; join with a token first")
+    OrbitError::new(
+        ErrorCode::Unauthenticated,
+        "this device is not enrolled; join with a token first",
+    )
 }
 
 pub async fn call(c: &Client, method: &str, p: Value) -> Result<Value> {
     let replica = c.replica().ok_or_else(not_enrolled)?;
     match method {
-        "nodes.list" => Ok(Value::Array(c.inner.peers.all().iter().map(|p| p.view()).collect())),
+        "nodes.list" => Ok(Value::Array(
+            c.inner.peers.all().iter().map(|p| p.view()).collect(),
+        )),
         "services.list" => Ok(serde_json::to_value(services(c).await)?),
         "glances.list" => fanout_rpc(c, "glances.list", json!({})).await,
         "intents.list" => Ok(serde_json::to_value(intents(c).await)?),
@@ -73,7 +80,11 @@ pub async fn call(c: &Client, method: &str, p: Value) -> Result<Value> {
             let conn = service_node(c, &p.service).await?;
             let mut s = conn.tail_logs(&p.service, p.lines, false).await?;
             let mut out = vec![];
-            while let Some(l) = tokio::time::timeout(FANOUT_TIMEOUT, s.next()).await.ok().flatten() {
+            while let Some(l) = tokio::time::timeout(FANOUT_TIMEOUT, s.next())
+                .await
+                .ok()
+                .flatten()
+            {
                 let l = l?;
                 out.push(json!({ "service": l.service, "ts_ms": l.ts_unix_ms, "stream": l.stream, "line": l.line }));
             }
@@ -87,14 +98,33 @@ pub async fn call(c: &Client, method: &str, p: Value) -> Result<Value> {
                 input: Value,
             }
             let p: P = params(p)?;
-            invoke(c, &p.name, if p.input.is_null() { json!({}) } else { p.input }).await
+            invoke(
+                c,
+                &p.name,
+                if p.input.is_null() {
+                    json!({})
+                } else {
+                    p.input
+                },
+            )
+            .await
         }
         "capture" => {
             let mut input = p;
-            if input.get("filename").and_then(Value::as_str).unwrap_or("").is_empty() {
+            if input
+                .get("filename")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+            {
                 return Err(OrbitError::invalid("filename is required"));
             }
-            if input.get("content_base64").and_then(Value::as_str).unwrap_or("").is_empty() {
+            if input
+                .get("content_base64")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+            {
                 return Err(OrbitError::invalid("content_base64 is required"));
             }
             if let Some(o) = input.as_object_mut() {
@@ -123,7 +153,13 @@ pub async fn call(c: &Client, method: &str, p: Value) -> Result<Value> {
             }
             let p: P = params(p)?;
             let message = format!("resolve conflict at {}", p.path.join("."));
-            replica.edit(ConfigEdit { ops: vec![EditOp::Set { path: p.path, value: p.value }], message })?;
+            replica.edit(ConfigEdit {
+                ops: vec![EditOp::Set {
+                    path: p.path,
+                    value: p.value,
+                }],
+                message,
+            })?;
             c.inner.sync_now.notify_one();
             Ok(json!({}))
         }
@@ -139,7 +175,11 @@ pub async fn call(c: &Client, method: &str, p: Value) -> Result<Value> {
         // Everything else is an Rpc on some node.
         m if m.starts_with("enroll.") || !is_anchor_method(m) => forward_any(c, m, p).await,
         m => {
-            let anchor = c.inner.peers.anchor().ok_or_else(|| OrbitError::unavailable("no anchor node in this Orbit"))?;
+            let anchor = c
+                .inner
+                .peers
+                .anchor()
+                .ok_or_else(|| OrbitError::unavailable("no anchor node in this Orbit"))?;
             anchor.conn().await?.rpc(m, p).await
         }
     }
@@ -262,7 +302,11 @@ async fn search(c: &Client, p: Value) -> Result<Value> {
         ))
     });
     hits.sort_by(|a, b| {
-        b["score"].as_f64().unwrap_or(0.0).partial_cmp(&a["score"].as_f64().unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal)
+        b["score"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .partial_cmp(&a["score"].as_f64().unwrap_or(0.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
     hits.truncate(limit);
     Ok(Value::Array(hits))
@@ -276,7 +320,11 @@ async fn service_node(c: &Client, service: &str) -> Result<NodeConn> {
         .get(service)
         .map(|s| s.node.clone())
         .ok_or_else(|| OrbitError::not_found(format!("unknown service {service}")))?;
-    let peer = c.inner.peers.by_name(&node).ok_or_else(|| OrbitError::not_found(format!("unknown node {node}")))?;
+    let peer = c
+        .inner
+        .peers
+        .by_name(&node)
+        .ok_or_else(|| OrbitError::not_found(format!("unknown node {node}")))?;
     peer.conn().await
 }
 
@@ -287,7 +335,9 @@ async fn invoke(c: &Client, name: &str, input: Value) -> Result<Value> {
         nodes = c.inner.intent_nodes.lock().unwrap().get(name).cloned();
     }
     let nodes = nodes.unwrap_or_default();
-    let caller = Caller::User { device: c.device_id() };
+    let caller = Caller::User {
+        device: c.device_id(),
+    };
     if nodes.is_empty() {
         // Unknown locally: let any node route it (agents forward to peers that serve it).
         let peer = c
@@ -297,12 +347,18 @@ async fn invoke(c: &Client, name: &str, input: Value) -> Result<Value> {
             .into_iter()
             .next()
             .ok_or_else(|| OrbitError::unavailable("no node is online"))?;
-        return peer.conn().await?.invoke_intent(name, &input, &caller, None).await;
+        return peer
+            .conn()
+            .await?
+            .invoke_intent(name, &input, &caller, None)
+            .await;
     }
     // Prefer online nodes in table order.
     let mut last = OrbitError::unavailable(format!("no online node serves {name}"));
     for n in &nodes {
-        let Some(peer) = c.inner.peers.by_name(n) else { continue };
+        let Some(peer) = c.inner.peers.by_name(n) else {
+            continue;
+        };
         if !peer.is_online() {
             continue;
         }
@@ -319,10 +375,19 @@ async fn invoke(c: &Client, name: &str, input: Value) -> Result<Value> {
 
 /// `apps.probe` of every online node.
 async fn apps_list(c: &Client) -> Result<Value> {
-    let results = fanout(c, |conn| async move { conn.rpc("apps.probe", json!({})).await }).await;
+    let results = fanout(
+        c,
+        |conn| async move { conn.rpc("apps.probe", json!({})).await },
+    )
+    .await;
     let mut out: Vec<Value> = results.into_iter().map(|(_, v)| v).collect();
     out.sort_by(|a, b| {
-        let key = |v: &Value| (!v["anchor"].as_bool().unwrap_or(false), v["node"].as_str().unwrap_or("").to_string());
+        let key = |v: &Value| {
+            (
+                !v["anchor"].as_bool().unwrap_or(false),
+                v["node"].as_str().unwrap_or("").to_string(),
+            )
+        };
         key(a).cmp(&key(b))
     });
     Ok(Value::Array(out))
@@ -331,7 +396,11 @@ async fn apps_list(c: &Client) -> Result<Value> {
 /// `apps.*` on `node` (default: the node running the app named by `app`, else `llm`).
 async fn apps_on_node(c: &Client, method: &str, p: Value) -> Result<Value> {
     let replica = c.replica().ok_or_else(not_enrolled)?;
-    let node = match p.get("node").and_then(Value::as_str).filter(|n| !n.is_empty()) {
+    let node = match p
+        .get("node")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+    {
         Some(n) => n.to_string(),
         None => {
             let app = p.get("app").and_then(Value::as_str).unwrap_or("llm");
@@ -340,10 +409,16 @@ async fn apps_on_node(c: &Client, method: &str, p: Value) -> Result<Value> {
                 .services
                 .get(app)
                 .map(|s| s.node.clone())
-                .ok_or_else(|| OrbitError::invalid(format!("{method} needs a node ({app} is not installed)")))?
+                .ok_or_else(|| {
+                    OrbitError::invalid(format!("{method} needs a node ({app} is not installed)"))
+                })?
         }
     };
-    let peer = c.inner.peers.by_name(&node).ok_or_else(|| OrbitError::not_found(format!("unknown node {node}")))?;
+    let peer = c
+        .inner
+        .peers
+        .by_name(&node)
+        .ok_or_else(|| OrbitError::not_found(format!("unknown node {node}")))?;
     let r = peer.conn().await?.rpc(method, p).await?;
     if method == "apps.install" || method == "apps.remove" {
         c.inner.sync_now.notify_one(); // the node edited the config
@@ -358,11 +433,21 @@ async fn forward_any(c: &Client, method: &str, params: Value) -> Result<Value> {
         return Err(OrbitError::unavailable("no nodes known"));
     }
     let mut last = OrbitError::unavailable("no node is reachable");
-    let online_first: Vec<_> = peers.iter().filter(|p| p.is_online()).chain(peers.iter().filter(|p| !p.is_online())).collect();
+    let online_first: Vec<_> = peers
+        .iter()
+        .filter(|p| p.is_online())
+        .chain(peers.iter().filter(|p| !p.is_online()))
+        .collect();
     for p in online_first {
         match p.conn().await {
             Ok(conn) => match conn.rpc(method, params.clone()).await {
-                Err(e) if e.code == ErrorCode::Unavailable || (e.code == ErrorCode::PermissionDenied && method.starts_with("enroll.")) => last = e,
+                Err(e)
+                    if e.code == ErrorCode::Unavailable
+                        || (e.code == ErrorCode::PermissionDenied
+                            && method.starts_with("enroll.")) =>
+                {
+                    last = e
+                }
                 r => return r,
             },
             Err(e) => last = e,

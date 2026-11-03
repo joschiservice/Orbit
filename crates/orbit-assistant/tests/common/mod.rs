@@ -3,7 +3,10 @@
 #![allow(dead_code)]
 
 use async_trait::async_trait;
-use orbit_assistant::{AssistantDeps, AssistantOptions, AssistantRuntime, ManualClock, RuntimeOptions, SchedulerOptions};
+use orbit_assistant::{
+    AssistantDeps, AssistantOptions, AssistantRuntime, ManualClock, RuntimeOptions,
+    SchedulerOptions,
+};
 use orbit_core::*;
 use orbit_push::LogNotifier;
 use serde_json::{json, Value};
@@ -24,7 +27,11 @@ impl MemConfig {
     pub fn new(cfg: OrbitConfig) -> Arc<Self> {
         let doc = serde_json::to_value(&cfg).unwrap();
         let (tx, _) = tokio::sync::watch::channel(Arc::new(cfg));
-        Arc::new(MemConfig { doc: Mutex::new(doc), tx, edits: Mutex::new(vec![]) })
+        Arc::new(MemConfig {
+            doc: Mutex::new(doc),
+            tx,
+            edits: Mutex::new(vec![]),
+        })
     }
 }
 
@@ -59,8 +66,12 @@ fn delete_path(doc: &mut Value, path: &[String]) {
 }
 
 impl ConfigStore for MemConfig {
-    fn snapshot(&self) -> Arc<OrbitConfig> { self.tx.borrow().clone() }
-    fn watch(&self) -> tokio::sync::watch::Receiver<Arc<OrbitConfig>> { self.tx.subscribe() }
+    fn snapshot(&self) -> Arc<OrbitConfig> {
+        self.tx.borrow().clone()
+    }
+    fn watch(&self) -> tokio::sync::watch::Receiver<Arc<OrbitConfig>> {
+        self.tx.subscribe()
+    }
     fn edit(&self, edit: ConfigEdit) -> Result<()> {
         let mut doc = self.doc.lock().unwrap();
         let mut next = doc.clone();
@@ -70,18 +81,31 @@ impl ConfigStore for MemConfig {
                 EditOp::Delete { path } => delete_path(&mut next, path),
             }
         }
-        let cfg: OrbitConfig = serde_json::from_value(next.clone()).map_err(|e| OrbitError::invalid(format!("edit breaks config: {e}")))?;
+        let cfg: OrbitConfig = serde_json::from_value(next.clone())
+            .map_err(|e| OrbitError::invalid(format!("edit breaks config: {e}")))?;
         *doc = next;
         self.edits.lock().unwrap().push(edit);
         self.tx.send_replace(Arc::new(cfg));
         Ok(())
     }
-    fn known_hashes(&self) -> Vec<Vec<u8>> { vec![] }
-    fn missing_for(&self, _known: &[Vec<u8>]) -> Vec<SignedChange> { vec![] }
-    fn merge(&self, _changes: Vec<SignedChange>) -> Result<MergeReport> { Ok(MergeReport::default()) }
-    fn conflicts(&self) -> Vec<Conflict> { vec![] }
-    fn history(&self, _limit: usize) -> Vec<ChangeInfo> { vec![] }
-    fn device_id(&self) -> DeviceId { DeviceId("anchor-device".into()) }
+    fn known_hashes(&self) -> Vec<Vec<u8>> {
+        vec![]
+    }
+    fn missing_for(&self, _known: &[Vec<u8>]) -> Vec<SignedChange> {
+        vec![]
+    }
+    fn merge(&self, _changes: Vec<SignedChange>) -> Result<MergeReport> {
+        Ok(MergeReport::default())
+    }
+    fn conflicts(&self) -> Vec<Conflict> {
+        vec![]
+    }
+    fn history(&self, _limit: usize) -> Vec<ChangeInfo> {
+        vec![]
+    }
+    fn device_id(&self) -> DeviceId {
+        DeviceId("anchor-device".into())
+    }
 }
 
 // ---------------------------------------------------------------- invoker
@@ -129,20 +153,67 @@ pub fn def(name: &str, perm: Permission, desc: &str, input: Value) -> IntentDef 
 
 pub fn catalog() -> Vec<IntentDef> {
     let obj = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
-    let mut restart = def("orbit.service.restart", Permission::Write, "Restart a service", obj(json!({"service": {"type": "string"}}), &["service"]));
+    let mut restart = def(
+        "orbit.service.restart",
+        Permission::Write,
+        "Restart a service",
+        obj(json!({"service": {"type": "string"}}), &["service"]),
+    );
     restart.title = "Restart service".into();
     let mut llm = def("llm.chat", Permission::Read, "internal", json!({}));
     llm.internal = true;
     let mut llm_models = def("llm.models", Permission::Read, "internal", json!({}));
     llm_models.internal = true;
     vec![
-        def("web.fetch", Permission::Read, "Fetch a web page", obj(json!({"url": {"type": "string"}, "selector": {"type": "string"}}), &["url"])),
-        def("paperless.search", Permission::Read, "Search documents", obj(json!({"query": {"type": "string"}, "limit": {"type": "integer"}}), &["query"])),
-        def("paperless.get_document", Permission::Read, "Get a document's OCR text", obj(json!({"id": {"type": "integer"}, "max_chars": {"type": "integer"}}), &["id"])),
-        def("paperless.tag_document", Permission::Write, "Tag a document", obj(json!({"id": {"type": "integer"}, "tags": {"type": "array"}}), &["id", "tags"])),
-        def("paperless.delete_document", Permission::Destructive, "Delete a document", obj(json!({"id": {"type": "integer"}}), &["id"])),
+        def(
+            "web.fetch",
+            Permission::Read,
+            "Fetch a web page",
+            obj(
+                json!({"url": {"type": "string"}, "selector": {"type": "string"}}),
+                &["url"],
+            ),
+        ),
+        def(
+            "paperless.search",
+            Permission::Read,
+            "Search documents",
+            obj(
+                json!({"query": {"type": "string"}, "limit": {"type": "integer"}}),
+                &["query"],
+            ),
+        ),
+        def(
+            "paperless.get_document",
+            Permission::Read,
+            "Get a document's OCR text",
+            obj(
+                json!({"id": {"type": "integer"}, "max_chars": {"type": "integer"}}),
+                &["id"],
+            ),
+        ),
+        def(
+            "paperless.tag_document",
+            Permission::Write,
+            "Tag a document",
+            obj(
+                json!({"id": {"type": "integer"}, "tags": {"type": "array"}}),
+                &["id", "tags"],
+            ),
+        ),
+        def(
+            "paperless.delete_document",
+            Permission::Destructive,
+            "Delete a document",
+            obj(json!({"id": {"type": "integer"}}), &["id"]),
+        ),
         restart,
-        def("orbit.notify", Permission::Read, "Send a push notification", json!({})),
+        def(
+            "orbit.notify",
+            Permission::Read,
+            "Send a push notification",
+            json!({}),
+        ),
         llm,
         llm_models,
     ]
@@ -171,21 +242,52 @@ impl FakeInvoker {
         })
     }
 
-    pub fn set_gate(&self, g: Arc<dyn PermissionGate>) { *self.gate.lock().unwrap() = Some(g); }
+    pub fn set_gate(&self, g: Arc<dyn PermissionGate>) {
+        *self.gate.lock().unwrap() = Some(g);
+    }
 
     pub fn handle(&self, intent: &str, f: impl Fn(Value) -> Result<Value> + Send + Sync + 'static) {
-        self.handlers.lock().unwrap().insert(intent.into(), Box::new(f));
+        self.handlers
+            .lock()
+            .unwrap()
+            .insert(intent.into(), Box::new(f));
     }
 
     /// Queue a structured llm.chat reply (content = JSON text).
-    pub fn llm_json(&self, v: Value) { self.llm.lock().unwrap().push_back(Value::String(v.to_string())); }
+    pub fn llm_json(&self, v: Value) {
+        self.llm
+            .lock()
+            .unwrap()
+            .push_back(Value::String(v.to_string()));
+    }
     /// Queue a raw text reply.
-    pub fn llm_text(&self, s: &str) { self.llm.lock().unwrap().push_back(Value::String(s.into())); }
-    pub fn set_offline(&self, off: bool) { self.llm_offline.store(off, Ordering::SeqCst); }
-    pub fn llm_pending(&self) -> usize { self.llm.lock().unwrap().len() }
+    pub fn llm_text(&self, s: &str) {
+        self.llm.lock().unwrap().push_back(Value::String(s.into()));
+    }
+    pub fn set_offline(&self, off: bool) {
+        self.llm_offline.store(off, Ordering::SeqCst);
+    }
+    pub fn llm_pending(&self) -> usize {
+        self.llm.lock().unwrap().len()
+    }
 
-    pub fn calls_to(&self, intent: &str) -> Vec<Call> { self.calls.lock().unwrap().iter().filter(|c| c.intent == intent).cloned().collect() }
-    pub fn llm_tiers(&self) -> Vec<Tier> { self.llm_requests.lock().unwrap().iter().map(|r| r.tier.unwrap()).collect() }
+    pub fn calls_to(&self, intent: &str) -> Vec<Call> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.intent == intent)
+            .cloned()
+            .collect()
+    }
+    pub fn llm_tiers(&self) -> Vec<Tier> {
+        self.llm_requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.tier.unwrap())
+            .collect()
+    }
 }
 
 #[async_trait]
@@ -199,26 +301,51 @@ impl IntentInvoker for FakeInvoker {
             }
             let next = self.llm.lock().unwrap().pop_front();
             let bus = self.bus.lock().unwrap().clone();
-            if let (Some(sid), Some(bus), Some(Value::String(content))) = (&req.stream_id, bus, &next) {
+            if let (Some(sid), Some(bus), Some(Value::String(content))) =
+                (&req.stream_id, bus, &next)
+            {
                 let emit = |stage: &str, text: &str| {
-                    let p = orbit_core::LlmProgress { stream_id: sid.clone(), stage: stage.into(), model: "org/fake-model".into(), text: text.into(), ..Default::default() };
-                    bus.emit(orbit_core::Event::new(orbit_core::LLM_PROGRESS, "mac", serde_json::to_value(p).unwrap()));
+                    let p = orbit_core::LlmProgress {
+                        stream_id: sid.clone(),
+                        stage: stage.into(),
+                        model: "org/fake-model".into(),
+                        text: text.into(),
+                        ..Default::default()
+                    };
+                    bus.emit(orbit_core::Event::new(
+                        orbit_core::LLM_PROGRESS,
+                        "mac",
+                        serde_json::to_value(p).unwrap(),
+                    ));
                 };
                 emit("loading", "");
                 emit("reading", "");
                 // Most of the reply: the answer is still open.
-                let most: String = content.chars().take(content.chars().count().saturating_sub(12)).collect();
+                let most: String = content
+                    .chars()
+                    .take(content.chars().count().saturating_sub(12))
+                    .collect();
                 emit("writing", &most);
                 if self.llm_hang.load(Ordering::SeqCst) {
                     std::future::pending::<()>().await;
                 }
             }
             return match next {
-                Some(Value::String(content)) => Ok(serde_json::to_value(ChatResponse { content, model: "fake".into(), tier: req.tier, ..Default::default() })?),
+                Some(Value::String(content)) => Ok(serde_json::to_value(ChatResponse {
+                    content,
+                    model: "fake".into(),
+                    tier: req.tier,
+                    ..Default::default()
+                })?),
                 _ => Err(OrbitError::unavailable("no scripted llm reply")),
             };
         }
-        let def = self.defs.iter().find(|d| d.name == intent).cloned().ok_or_else(|| OrbitError::not_found(format!("intent {intent}")))?;
+        let def = self
+            .defs
+            .iter()
+            .find(|d| d.name == intent)
+            .cloned()
+            .ok_or_else(|| OrbitError::not_found(format!("intent {intent}")))?;
         let gate = self.gate.lock().unwrap().clone();
         if let Some(g) = &gate {
             if let Err(e) = g.authorize(&ctx, &def, &input).await {
@@ -226,10 +353,18 @@ impl IntentInvoker for FakeInvoker {
                 return Err(e);
             }
         }
-        self.calls.lock().unwrap().push(Call { caller: ctx.caller.clone(), intent: intent.into(), input: input.clone(), approval_id: ctx.approval_id.clone() });
+        self.calls.lock().unwrap().push(Call {
+            caller: ctx.caller.clone(),
+            intent: intent.into(),
+            input: input.clone(),
+            approval_id: ctx.approval_id.clone(),
+        });
         let out = if intent == "orbit.notify" {
             let n: Notification = serde_json::from_value(input.clone())?;
-            self.notifier.notify(n).await.map(|r| serde_json::to_value(r).unwrap())
+            self.notifier
+                .notify(n)
+                .await
+                .map(|r| serde_json::to_value(r).unwrap())
         } else {
             let h = self.handlers.lock().unwrap();
             match h.get(intent) {
@@ -242,8 +377,12 @@ impl IntentInvoker for FakeInvoker {
         }
         out
     }
-    async fn list(&self) -> Vec<IntentDef> { self.defs.clone() }
-    async fn list_events(&self) -> Vec<EventDef> { self.events.clone() }
+    async fn list(&self) -> Vec<IntentDef> {
+        self.defs.clone()
+    }
+    async fn list_events(&self) -> Vec<EventDef> {
+        self.events.clone()
+    }
 }
 
 // ---------------------------------------------------------------- harness
@@ -261,7 +400,9 @@ pub struct Harness {
 /// 2026-10-26T07:33:20Z (a Monday)
 pub const T0: i64 = 1_793_000_000_000;
 
-pub fn harness() -> Harness { harness_with(OrbitConfig::default()) }
+pub fn harness() -> Harness {
+    harness_with(OrbitConfig::default())
+}
 
 pub fn harness_with(cfg: OrbitConfig) -> Harness {
     let cfg = MemConfig::new(cfg);
@@ -276,7 +417,10 @@ pub fn harness_with(cfg: OrbitConfig) -> Harness {
             model_backoff_max: Duration::from_millis(40),
             ..Default::default()
         },
-        scheduler: SchedulerOptions { tick: Duration::from_millis(20), ..Default::default() },
+        scheduler: SchedulerOptions {
+            tick: Duration::from_millis(20),
+            ..Default::default()
+        },
     };
     let rt = AssistantRuntime::with_options(
         AssistantDeps {
@@ -294,15 +438,31 @@ pub fn harness_with(cfg: OrbitConfig) -> Harness {
     inv.set_gate(rt.gate());
     *inv.bus.lock().unwrap() = Some(events.clone());
     assert!(rt.set_invoker(inv.clone()));
-    Harness { rt, inv, cfg, clock, approval_push, events }
+    Harness {
+        rt,
+        inv,
+        cfg,
+        clock,
+        approval_push,
+        events,
+    }
 }
 
-pub fn user() -> DeviceId { DeviceId("iphone-device-id".into()) }
+pub fn user() -> DeviceId {
+    DeviceId("iphone-device-id".into())
+}
 
-pub fn rpc_ctx() -> RpcCtx { RpcCtx { peer: user(), enrolled: true } }
+pub fn rpc_ctx() -> RpcCtx {
+    RpcCtx {
+        peer: user(),
+        enrolled: true,
+    }
+}
 
 impl Harness {
-    pub async fn rpc(&self, method: &str, params: Value) -> Result<Value> { self.rt.rpc().call(&rpc_ctx(), method, params).await }
+    pub async fn rpc(&self, method: &str, params: Value) -> Result<Value> {
+        self.rt.rpc().call(&rpc_ctx(), method, params).await
+    }
 
     /// Wait until the conversation reaches one of `statuses`.
     pub async fn wait_status(&self, id: &str, statuses: &[&str]) -> Conversation {
@@ -314,20 +474,35 @@ impl Harness {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let c = self.rt.assistant().get(id).await.unwrap();
-        panic!("conversation {id} stuck in {} (wanted {statuses:?}): {:#?}", c.status, c.messages);
+        panic!(
+            "conversation {id} stuck in {} (wanted {statuses:?}): {:#?}",
+            c.status, c.messages
+        );
     }
 
     pub async fn runs(&self, task_id: &str) -> Vec<TaskRun> {
-        let v = self.rpc("tasks.runs", json!({"id": task_id, "limit": 100})).await.unwrap();
+        let v = self
+            .rpc("tasks.runs", json!({"id": task_id, "limit": 100}))
+            .await
+            .unwrap();
         let mut runs: Vec<TaskRun> = serde_json::from_value(v).unwrap();
         runs.reverse(); // oldest first
         runs
     }
 
-    pub fn task(&self, id: &str) -> TaskSpec { self.cfg.snapshot().tasks.get(id).cloned().expect("task in config") }
+    pub fn task(&self, id: &str) -> TaskSpec {
+        self.cfg
+            .snapshot()
+            .tasks
+            .get(id)
+            .cloned()
+            .expect("task in config")
+    }
 
     pub async fn audit(&self) -> Vec<AuditEntry> {
-        let mut v: Vec<AuditEntry> = serde_json::from_value(self.rpc("audit.list", json!({"limit": 100})).await.unwrap()).unwrap();
+        let mut v: Vec<AuditEntry> =
+            serde_json::from_value(self.rpc("audit.list", json!({"limit": 100})).await.unwrap())
+                .unwrap();
         v.reverse();
         v
     }
@@ -335,12 +510,24 @@ impl Harness {
     pub fn put_task(&self, task: Value) -> TaskSpec {
         let t: TaskSpec = serde_json::from_value(task).unwrap();
         self.cfg
-            .edit(ConfigEdit { ops: vec![EditOp::Set { path: vec!["tasks".into(), t.id.clone()], value: serde_json::to_value(&t).unwrap() }], message: String::new() })
+            .edit(ConfigEdit {
+                ops: vec![EditOp::Set {
+                    path: vec!["tasks".into(), t.id.clone()],
+                    value: serde_json::to_value(&t).unwrap(),
+                }],
+                message: String::new(),
+            })
             .unwrap();
         t
     }
 }
 
-pub fn route(kind: &str, intents: &[&str], queries: &[&str], expected_calls: u32, writes: bool) -> Value {
+pub fn route(
+    kind: &str,
+    intents: &[&str],
+    queries: &[&str],
+    expected_calls: u32,
+    writes: bool,
+) -> Value {
     json!({"kind": kind, "intents": intents, "search_queries": queries, "expected_calls": expected_calls, "writes": writes, "reason": "test"})
 }

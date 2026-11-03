@@ -161,13 +161,20 @@ impl AccountSpec {
         })
     }
     pub fn username(&self) -> String {
-        self.username.clone().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| self.email.clone())
+        self.username
+            .clone()
+            .filter(|u| !u.trim().is_empty())
+            .unwrap_or_else(|| self.email.clone())
     }
     pub fn light_days(&self) -> u32 {
         self.light_days.unwrap_or(DEFAULT_LIGHT_DAYS).max(1)
     }
     pub fn max_download_bytes_per_day(&self) -> u64 {
-        self.max_download_mb_per_day.unwrap_or(DEFAULT_MAX_DOWNLOAD_MB_PER_DAY).max(1) * 1024 * 1024
+        self.max_download_mb_per_day
+            .unwrap_or(DEFAULT_MAX_DOWNLOAD_MB_PER_DAY)
+            .max(1)
+            * 1024
+            * 1024
     }
     pub fn is_gmail(&self) -> bool {
         self.provider == Provider::Gmail
@@ -184,13 +191,22 @@ impl AccountSpec {
     /// Checks the definition (not the credentials).
     pub fn validate(&self) -> Result<(), String> {
         if !valid_id(&self.id) {
-            return Err(format!("invalid account id {:?}: use 1-40 of a-z 0-9 _ -", self.id));
+            return Err(format!(
+                "invalid account id {:?}: use 1-40 of a-z 0-9 _ -",
+                self.id
+            ));
         }
         if !self.email.contains('@') {
-            return Err(format!("account {}: invalid email {:?}", self.id, self.email));
+            return Err(format!(
+                "account {}: invalid email {:?}",
+                self.id, self.email
+            ));
         }
         if self.host().is_empty() {
-            return Err(format!("account {}: host is required for provider imap", self.id));
+            return Err(format!(
+                "account {}: host is required for provider imap",
+                self.id
+            ));
         }
         if self.tls() == TlsMode::None && !self.allow_insecure && !is_loopback(&self.host()) {
             return Err(format!(
@@ -200,10 +216,17 @@ impl AccountSpec {
         }
         match self.auth {
             AuthKind::Oauth => {
-                if self.oauth.as_ref().map(|o| o.refresh_token.is_empty() || o.client_id.is_empty()).unwrap_or(true)
+                if self
+                    .oauth
+                    .as_ref()
+                    .map(|o| o.refresh_token.is_empty() || o.client_id.is_empty())
+                    .unwrap_or(true)
                     && self.config_error.is_none()
                 {
-                    return Err(format!("account {}: oauth needs client_id and a refresh token", self.id));
+                    return Err(format!(
+                        "account {}: oauth needs client_id and a refresh token",
+                        self.id
+                    ));
                 }
             }
             AuthKind::AppPassword | AuthKind::Password => {}
@@ -215,19 +238,28 @@ impl AccountSpec {
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 40
-        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
 pub fn is_loopback(host: &str) -> bool {
     let h = host.trim_start_matches('[').trim_end_matches(']');
-    h == "localhost" || h.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false)
+    h == "localhost"
+        || h.parse::<std::net::IpAddr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false)
 }
 
 /// Account id derived from an email address: `jane.doe@gmail.com` → `jane-doe-gmail`.
 pub fn id_from_email(email: &str) -> String {
     let (local, domain) = email.split_once('@').unwrap_or((email, ""));
     let domain = domain.split('.').next().unwrap_or("");
-    let raw = if domain.is_empty() { local.to_string() } else { format!("{local}-{domain}") };
+    let raw = if domain.is_empty() {
+        local.to_string()
+    } else {
+        format!("{local}-{domain}")
+    };
     let mut out = String::new();
     for c in raw.to_lowercase().chars() {
         if c.is_ascii_alphanumeric() {
@@ -250,7 +282,11 @@ mod tests {
 
     #[test]
     fn defaults() {
-        let a = AccountSpec { id: "me".into(), email: "me@gmail.com".into(), ..Default::default() };
+        let a = AccountSpec {
+            id: "me".into(),
+            email: "me@gmail.com".into(),
+            ..Default::default()
+        };
         assert_eq!(a.host(), "imap.gmail.com");
         assert_eq!(a.port(), 993);
         assert_eq!(a.username(), "me@gmail.com");
@@ -265,17 +301,32 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(b.port(), 143);
-        let c = AccountSpec { tls: Some(TlsMode::None), ..b.clone() };
+        let c = AccountSpec {
+            tls: Some(TlsMode::None),
+            ..b.clone()
+        };
         assert!(c.validate().is_err());
-        let d = AccountSpec { host: Some("127.0.0.1".into()), ..c };
+        let d = AccountSpec {
+            host: Some("127.0.0.1".into()),
+            ..c
+        };
         assert!(d.validate().is_ok());
-        assert!(AccountSpec { provider: Provider::Imap, host: None, ..b }.validate().is_err());
+        assert!(AccountSpec {
+            provider: Provider::Imap,
+            host: None,
+            ..b
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]
     fn ids() {
         assert_eq!(id_from_email("Jane.Doe@gmail.com"), "jane-doe-gmail");
-        assert_eq!(id_from_email("jane.doe.home@gmail.com"), "jane-doe-home-gmail");
+        assert_eq!(
+            id_from_email("jane.doe.home@gmail.com"),
+            "jane-doe-home-gmail"
+        );
         assert!(valid_id(&id_from_email("a+b@x.y")));
         assert!(!valid_id("A"));
     }
@@ -286,7 +337,10 @@ mod tests {
             id: "me".into(),
             email: "me@gmail.com".into(),
             password: Some("hunter2".into()),
-            oauth: Some(OAuthCreds { refresh_token: "1//rt".into(), ..Default::default() }),
+            oauth: Some(OAuthCreds {
+                refresh_token: "1//rt".into(),
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let s = format!("{a:?}");

@@ -34,7 +34,11 @@ pub struct RuntimeOptions {
 
 impl Default for RuntimeOptions {
     fn default() -> Self {
-        RuntimeOptions { clock: Arc::new(SystemClock), assistant: AssistantOptions::default(), scheduler: SchedulerOptions::default() }
+        RuntimeOptions {
+            clock: Arc::new(SystemClock),
+            assistant: AssistantOptions::default(),
+            scheduler: SchedulerOptions::default(),
+        }
     }
 }
 
@@ -50,7 +54,9 @@ pub struct AssistantRuntime {
 }
 
 impl AssistantRuntime {
-    pub fn new(deps: AssistantDeps) -> anyhow::Result<Arc<Self>> { Self::with_options(deps, RuntimeOptions::default()) }
+    pub fn new(deps: AssistantDeps) -> anyhow::Result<Arc<Self>> {
+        Self::with_options(deps, RuntimeOptions::default())
+    }
 
     pub fn with_options(deps: AssistantDeps, opts: RuntimeOptions) -> anyhow::Result<Arc<Self>> {
         let db = Db::new(deps.store)?;
@@ -84,7 +90,13 @@ impl AssistantRuntime {
             opts.clock.clone(),
             opts.scheduler,
         ));
-        let approvals = Approvals::new(db.clone(), deps.config.clone(), assistant.clone(), scheduler.clone(), opts.clock);
+        let approvals = Approvals::new(
+            db.clone(),
+            deps.config.clone(),
+            assistant.clone(),
+            scheduler.clone(),
+            opts.clock,
+        );
         Ok(Arc::new(AssistantRuntime {
             config: deps.config,
             db,
@@ -98,28 +110,54 @@ impl AssistantRuntime {
     }
 
     /// Wire the intent router. Returns false if an invoker was already set.
-    pub fn set_invoker(&self, invoker: Arc<dyn IntentInvoker>) -> bool { self.invoker.set(invoker) }
+    pub fn set_invoker(&self, invoker: Arc<dyn IntentInvoker>) -> bool {
+        self.invoker.set(invoker)
+    }
 
     /// The permission gate for the agent's intent router.
-    pub fn gate(&self) -> Arc<dyn PermissionGate> { self.gate.clone() }
+    pub fn gate(&self) -> Arc<dyn PermissionGate> {
+        self.gate.clone()
+    }
     /// Concrete gate (create approvals, inspect grants).
-    pub fn assistant_gate(&self) -> Arc<AssistantGate> { self.gate.clone() }
+    pub fn assistant_gate(&self) -> Arc<AssistantGate> {
+        self.gate.clone()
+    }
 
-    pub fn rpc(self: &Arc<Self>) -> Arc<dyn RpcHandler> { Arc::new(AssistantRpc::new(self.clone())) }
+    pub fn rpc(self: &Arc<Self>) -> Arc<dyn RpcHandler> {
+        Arc::new(AssistantRpc::new(self.clone()))
+    }
 
-    pub fn assistant(&self) -> Arc<Assistant> { self.assistant.clone() }
-    pub fn scheduler(&self) -> Arc<Scheduler> { self.scheduler.clone() }
-    pub fn approvals(&self) -> &Approvals { &self.approvals }
-    pub fn config(&self) -> &Arc<dyn ConfigStore> { &self.config }
-    pub(crate) fn db(&self) -> &Db { &self.db }
+    pub fn assistant(&self) -> Arc<Assistant> {
+        self.assistant.clone()
+    }
+    pub fn scheduler(&self) -> Arc<Scheduler> {
+        self.scheduler.clone()
+    }
+    pub fn approvals(&self) -> &Approvals {
+        &self.approvals
+    }
+    pub fn config(&self) -> &Arc<dyn ConfigStore> {
+        &self.config
+    }
+    pub(crate) fn db(&self) -> &Db {
+        &self.db
+    }
 
     /// For model pickers: what Auto uses (`{quick, work}` model names) and the chat models
     /// Local AI can run (`llm.models`; empty with `error` when it is unreachable).
     pub async fn models(&self) -> serde_json::Value {
         let cfg = self.config.snapshot();
-        let auto = serde_json::json!({ "quick": cfg.models.quick.model, "work": cfg.models.work.model });
+        let auto =
+            serde_json::json!({ "quick": cfg.models.quick.model, "work": cfg.models.work.model });
         let listed = match self.invoker.get() {
-            Ok(inv) => inv.invoke(orbit_core::IntentCtx::system(), "llm.models", serde_json::json!({})).await,
+            Ok(inv) => {
+                inv.invoke(
+                    orbit_core::IntentCtx::system(),
+                    "llm.models",
+                    serde_json::json!({}),
+                )
+                .await
+            }
             Err(e) => Err(e),
         };
         match listed {

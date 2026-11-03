@@ -11,7 +11,9 @@ use async_trait::async_trait;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
 use orbit_core::paths::Secrets;
-use orbit_core::{DeviceKind, Notification, Notifier, NotifyReport, OrbitConfig, OrbitError, PushConfig, Result};
+use orbit_core::{
+    DeviceKind, Notification, Notifier, NotifyReport, OrbitConfig, OrbitError, PushConfig, Result,
+};
 use p256::ecdsa::{signature::Signer, Signature, SigningKey};
 use p256::pkcs8::DecodePrivateKey;
 use std::collections::VecDeque;
@@ -28,11 +30,21 @@ pub type ConfigSnapshotFn = Arc<dyn Fn() -> Arc<OrbitConfig> + Send + Sync>;
 
 /// Build an APNs provider token: `{"alg":"ES256","kid":key_id}.{"iss":team_id,"iat":iat}`
 /// signed with the P-256 key from the `.p8` (PKCS#8 PEM) file.
-pub fn build_jwt(key_pem: &str, key_id: &str, team_id: &str, iat_secs: i64) -> anyhow::Result<String> {
-    let key = SigningKey::from_pkcs8_pem(key_pem.trim()).map_err(|e| anyhow::anyhow!("invalid APNs key: {e}"))?;
+pub fn build_jwt(
+    key_pem: &str,
+    key_id: &str,
+    team_id: &str,
+    iat_secs: i64,
+) -> anyhow::Result<String> {
+    let key = SigningKey::from_pkcs8_pem(key_pem.trim())
+        .map_err(|e| anyhow::anyhow!("invalid APNs key: {e}"))?;
     let header = serde_json::json!({ "alg": "ES256", "kid": key_id });
     let claims = serde_json::json!({ "iss": team_id, "iat": iat_secs });
-    let signing_input = format!("{}.{}", B64.encode(header.to_string()), B64.encode(claims.to_string()));
+    let signing_input = format!(
+        "{}.{}",
+        B64.encode(header.to_string()),
+        B64.encode(claims.to_string())
+    );
     let sig: Signature = key.sign(signing_input.as_bytes());
     Ok(format!("{signing_input}.{}", B64.encode(sig.to_bytes())))
 }
@@ -80,18 +92,27 @@ pub struct PushTarget {
 pub fn push_targets(cfg: &OrbitConfig) -> Vec<PushTarget> {
     cfg.devices
         .iter()
-        .filter(|(_, d)| d.kind == DeviceKind::Client && !d.revoked && !d.push_token.trim().is_empty())
+        .filter(|(_, d)| {
+            d.kind == DeviceKind::Client && !d.revoked && !d.push_token.trim().is_empty()
+        })
         .map(|(id, d)| PushTarget {
             device_id: id.clone(),
             name: d.name.clone(),
             token: d.push_token.trim().to_string(),
-            env: if d.push_env.is_empty() { "production".into() } else { d.push_env.clone() },
+            env: if d.push_env.is_empty() {
+                "production".into()
+            } else {
+                d.push_env.clone()
+            },
         })
         .collect()
 }
 
 fn push_configured(p: &PushConfig) -> bool {
-    !p.apns_team_id.is_empty() && !p.apns_key_id.is_empty() && !p.apns_topic.is_empty() && !p.apns_key_secret.is_empty()
+    !p.apns_team_id.is_empty()
+        && !p.apns_key_id.is_empty()
+        && !p.apns_topic.is_empty()
+        && !p.apns_key_secret.is_empty()
 }
 
 // ---------------------------------------------------------------- APNs
@@ -129,7 +150,11 @@ impl ApnsNotifier {
     }
 
     /// Override the APNs endpoints (tests, proxies).
-    pub fn with_base_urls(mut self, production: impl Into<String>, sandbox: impl Into<String>) -> Self {
+    pub fn with_base_urls(
+        mut self,
+        production: impl Into<String>,
+        sandbox: impl Into<String>,
+    ) -> Self {
         self.production_url = production.into();
         self.sandbox_url = sandbox.into();
         self
@@ -138,14 +163,19 @@ impl ApnsNotifier {
     fn token(&self, push: &PushConfig, now_secs: i64) -> anyhow::Result<String> {
         let mut guard = self.jwt.lock().unwrap();
         if let Some(c) = guard.as_ref() {
-            if c.key_id == push.apns_key_id && c.team_id == push.apns_team_id && now_secs - c.issued_secs < JWT_TTL_SECS {
+            if c.key_id == push.apns_key_id
+                && c.team_id == push.apns_team_id
+                && now_secs - c.issued_secs < JWT_TTL_SECS
+            {
                 return Ok(c.token.clone());
             }
         }
         let pem = self
             .secrets
             .get_or_env(&push.apns_key_secret)
-            .ok_or_else(|| anyhow::anyhow!("APNs key secret '{}' not found", push.apns_key_secret))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!("APNs key secret '{}' not found", push.apns_key_secret)
+            })?;
         let token = build_jwt(&pem, &push.apns_key_id, &push.apns_team_id, now_secs)?;
         *guard = Some(CachedJwt {
             key_id: push.apns_key_id.clone(),
@@ -160,8 +190,19 @@ impl ApnsNotifier {
         *self.jwt.lock().unwrap() = None;
     }
 
-    async fn send_one(&self, push: &PushConfig, jwt: &str, target: &PushTarget, n: &Notification, payload: &serde_json::Value) -> std::result::Result<(), (u16, String)> {
-        let base = if target.env == "sandbox" { &self.sandbox_url } else { &self.production_url };
+    async fn send_one(
+        &self,
+        push: &PushConfig,
+        jwt: &str,
+        target: &PushTarget,
+        n: &Notification,
+        payload: &serde_json::Value,
+    ) -> std::result::Result<(), (u16, String)> {
+        let base = if target.env == "sandbox" {
+            &self.sandbox_url
+        } else {
+            &self.production_url
+        };
         let url = format!("{}/3/device/{}", base.trim_end_matches('/'), target.token);
         let thread = thread_id(n);
         let mut collapse = thread.clone();
@@ -223,7 +264,9 @@ impl Notifier for ApnsNotifier {
                     report.failed += 1;
                     if status == 410 {
                         tracing::warn!(device = %t.name, "APNs token unregistered (410)");
-                        report.errors.push(format!("{}: 410 Unregistered ({reason})", t.name));
+                        report
+                            .errors
+                            .push(format!("{}: 410 Unregistered ({reason})", t.name));
                     } else {
                         if status == 403 && reason.contains("Token") {
                             // ExpiredProviderToken / InvalidProviderToken: mint a new JWT next time.
@@ -248,12 +291,17 @@ pub struct LogNotifier {
 }
 
 impl Default for LogNotifier {
-    fn default() -> Self { Self::new(100) }
+    fn default() -> Self {
+        Self::new(100)
+    }
 }
 
 impl LogNotifier {
     pub fn new(capacity: usize) -> Self {
-        LogNotifier { capacity: capacity.max(1), recent: Mutex::new(VecDeque::new()) }
+        LogNotifier {
+            capacity: capacity.max(1),
+            recent: Mutex::new(VecDeque::new()),
+        }
     }
     /// Oldest first.
     pub fn recent(&self) -> Vec<Notification> {
@@ -273,7 +321,11 @@ impl Notifier for LogNotifier {
         while q.len() > self.capacity {
             q.pop_front();
         }
-        Ok(NotifyReport { delivered: 1, failed: 0, errors: vec![] })
+        Ok(NotifyReport {
+            delivered: 1,
+            failed: 0,
+            errors: vec![],
+        })
     }
 }
 
@@ -283,7 +335,9 @@ pub struct MultiNotifier {
 }
 
 impl MultiNotifier {
-    pub fn new(inner: Vec<Arc<dyn Notifier>>) -> Self { MultiNotifier { inner } }
+    pub fn new(inner: Vec<Arc<dyn Notifier>>) -> Self {
+        MultiNotifier { inner }
+    }
 }
 
 #[async_trait]
@@ -333,14 +387,20 @@ mod tests {
         let jwt = build_jwt(&pem, "KEY123", "TEAM456", 1_700_000_000).unwrap();
         let parts: Vec<&str> = jwt.split('.').collect();
         assert_eq!(parts.len(), 3);
-        let header: serde_json::Value = serde_json::from_slice(&B64.decode(parts[0]).unwrap()).unwrap();
+        let header: serde_json::Value =
+            serde_json::from_slice(&B64.decode(parts[0]).unwrap()).unwrap();
         assert_eq!(header, serde_json::json!({"alg":"ES256","kid":"KEY123"}));
-        let claims: serde_json::Value = serde_json::from_slice(&B64.decode(parts[1]).unwrap()).unwrap();
-        assert_eq!(claims, serde_json::json!({"iss":"TEAM456","iat":1_700_000_000}));
+        let claims: serde_json::Value =
+            serde_json::from_slice(&B64.decode(parts[1]).unwrap()).unwrap();
+        assert_eq!(
+            claims,
+            serde_json::json!({"iss":"TEAM456","iat":1_700_000_000})
+        );
         let sig_bytes = B64.decode(parts[2]).unwrap();
         assert_eq!(sig_bytes.len(), 64, "ES256 JWS signatures are raw r||s");
         let sig = Signature::from_slice(&sig_bytes).unwrap();
-        vk.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig).unwrap();
+        vk.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig)
+            .unwrap();
     }
 
     #[test]
@@ -366,22 +426,47 @@ mod tests {
                 "task_id": "t1"
             })
         );
-        let p2 = build_payload(&Notification { title: "x".into(), ..Default::default() });
+        let p2 = build_payload(&Notification {
+            title: "x".into(),
+            ..Default::default()
+        });
         assert_eq!(p2["aps"]["thread-id"], "orbit");
         assert!(p2.get("url").is_none());
     }
 
     fn device(name: &str, kind: DeviceKind, token: &str, env: &str, revoked: bool) -> Device {
-        Device { name: name.into(), kind, push_token: token.into(), push_env: env.into(), revoked, ..Default::default() }
+        Device {
+            name: name.into(),
+            kind,
+            push_token: token.into(),
+            push_env: env.into(),
+            revoked,
+            ..Default::default()
+        }
     }
 
     fn config_with_devices() -> OrbitConfig {
         let mut cfg = OrbitConfig::default();
-        cfg.devices.insert("a".into(), device("iphone", DeviceKind::Client, "tok-ok", "production", false));
-        cfg.devices.insert("b".into(), device("ipad", DeviceKind::Client, "tok-gone", "sandbox", false));
-        cfg.devices.insert("c".into(), device("old", DeviceKind::Client, "tok-rev", "", true));
-        cfg.devices.insert("d".into(), device("mac-node", DeviceKind::Node, "tok-node", "", false));
-        cfg.devices.insert("e".into(), device("watch", DeviceKind::Client, "", "", false));
+        cfg.devices.insert(
+            "a".into(),
+            device("iphone", DeviceKind::Client, "tok-ok", "production", false),
+        );
+        cfg.devices.insert(
+            "b".into(),
+            device("ipad", DeviceKind::Client, "tok-gone", "sandbox", false),
+        );
+        cfg.devices.insert(
+            "c".into(),
+            device("old", DeviceKind::Client, "tok-rev", "", true),
+        );
+        cfg.devices.insert(
+            "d".into(),
+            device("mac-node", DeviceKind::Node, "tok-node", "", false),
+        );
+        cfg.devices.insert(
+            "e".into(),
+            device("watch", DeviceKind::Client, "", "", false),
+        );
         cfg
     }
 
@@ -397,8 +482,15 @@ mod tests {
     #[tokio::test]
     async fn not_configured_is_soft_error() {
         let cfg = Arc::new(config_with_devices());
-        let n = ApnsNotifier::new(Arc::new(move || cfg.clone()), Arc::new(Secrets::default())).unwrap();
-        let r = n.notify(Notification { title: "x".into(), ..Default::default() }).await.unwrap();
+        let n =
+            ApnsNotifier::new(Arc::new(move || cfg.clone()), Arc::new(Secrets::default())).unwrap();
+        let r = n
+            .notify(Notification {
+                title: "x".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
         assert_eq!(r.delivered, 0);
         assert_eq!(r.errors, vec!["push not configured".to_string()]);
     }
@@ -413,15 +505,26 @@ mod tests {
         let app = axum::Router::new()
             .route(
                 "/3/device/{token}",
-                post(move |State(seen): State<Seen>, Path(token): Path<String>, headers: HeaderMap, body: String| async move {
-                    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-                    seen.0.lock().unwrap().push((label.to_string(), token.clone(), headers, v));
-                    if token == "tok-gone" {
-                        (StatusCode::GONE, r#"{"reason":"Unregistered","timestamp":1}"#.to_string())
-                    } else {
-                        (StatusCode::OK, String::new())
-                    }
-                }),
+                post(
+                    move |State(seen): State<Seen>,
+                          Path(token): Path<String>,
+                          headers: HeaderMap,
+                          body: String| async move {
+                        let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                        seen.0
+                            .lock()
+                            .unwrap()
+                            .push((label.to_string(), token.clone(), headers, v));
+                        if token == "tok-gone" {
+                            (
+                                StatusCode::GONE,
+                                r#"{"reason":"Unregistered","timestamp":1}"#.to_string(),
+                            )
+                        } else {
+                            (StatusCode::OK, String::new())
+                        }
+                    },
+                ),
             )
             .with_state(seen);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -446,9 +549,17 @@ mod tests {
         let seen = Seen::default();
         let prod = spawn_mock(seen.clone(), "prod").await;
         let sandbox = spawn_mock(seen.clone(), "sandbox").await;
-        let notifier = ApnsNotifier::new(Arc::new(move || cfg.clone()), Arc::new(secrets)).unwrap().with_base_urls(prod, sandbox);
+        let notifier = ApnsNotifier::new(Arc::new(move || cfg.clone()), Arc::new(secrets))
+            .unwrap()
+            .with_base_urls(prod, sandbox);
 
-        let n = Notification { title: "Hello".into(), body: "World".into(), url: "orbit://x".into(), task_id: "t9".into(), thread: "".into() };
+        let n = Notification {
+            title: "Hello".into(),
+            body: "World".into(),
+            url: "orbit://x".into(),
+            task_id: "t9".into(),
+            thread: "".into(),
+        };
         let r = notifier.notify(n.clone()).await.unwrap();
         assert_eq!(r.delivered, 1);
         assert_eq!(r.failed, 1);
@@ -469,10 +580,16 @@ mod tests {
         assert_eq!(h["apns-collapse-id"], "task-t9");
         assert_eq!(ok.3, build_payload(&n));
         // Bearer token verifies with the generated key.
-        let auth = h["authorization"].to_str().unwrap().strip_prefix("bearer ").unwrap().to_string();
+        let auth = h["authorization"]
+            .to_str()
+            .unwrap()
+            .strip_prefix("bearer ")
+            .unwrap()
+            .to_string();
         let parts: Vec<&str> = auth.split('.').collect();
         let sig = Signature::from_slice(&B64.decode(parts[2]).unwrap()).unwrap();
-        vk.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig).unwrap();
+        vk.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig)
+            .unwrap();
         // Same JWT reused within the TTL (both requests used the cached token).
         assert_eq!(ok.2["authorization"], gone.2["authorization"]);
     }
@@ -483,7 +600,13 @@ mod tests {
         let b = Arc::new(LogNotifier::default());
         let m = MultiNotifier::new(vec![a.clone(), b.clone()]);
         for i in 0..3 {
-            let r = m.notify(Notification { title: format!("n{i}"), ..Default::default() }).await.unwrap();
+            let r = m
+                .notify(Notification {
+                    title: format!("n{i}"),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
             assert_eq!(r.delivered, 2);
         }
         let titles: Vec<_> = a.recent().into_iter().map(|n| n.title).collect();

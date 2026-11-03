@@ -39,14 +39,27 @@ pub use web::{WebAdapter, WebFactory};
 /// All adapter factories provided by this crate, keyed by their `kind()`
 /// ("paperless", "lmstudio", "web", "nasa", "mail", "ollama").
 pub fn factories() -> Vec<Arc<dyn AdapterFactory>> {
-    vec![Arc::new(PaperlessFactory), Arc::new(LmStudioFactory), Arc::new(WebFactory), Arc::new(NasaFactory), Arc::new(MailFactory), Arc::new(OllamaFactory)]
+    vec![
+        Arc::new(PaperlessFactory),
+        Arc::new(LmStudioFactory),
+        Arc::new(WebFactory),
+        Arc::new(NasaFactory),
+        Arc::new(MailFactory),
+        Arc::new(OllamaFactory),
+    ]
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn factory_kinds() {
-        let kinds: Vec<String> = super::factories().iter().map(|f| f.kind().to_string()).collect();
-        assert_eq!(kinds, vec!["paperless", "lmstudio", "web", "nasa", "mail", "ollama"]);
+        let kinds: Vec<String> = super::factories()
+            .iter()
+            .map(|f| f.kind().to_string())
+            .collect();
+        assert_eq!(
+            kinds,
+            vec!["paperless", "lmstudio", "web", "nasa", "mail", "ollama"]
+        );
     }
 }

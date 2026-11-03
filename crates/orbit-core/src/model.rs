@@ -27,15 +27,24 @@ pub struct OrbitConfig {
 }
 
 impl OrbitConfig {
-    pub fn device(&self, id: &DeviceId) -> Option<&Device> { self.devices.get(id.as_str()) }
+    pub fn device(&self, id: &DeviceId) -> Option<&Device> {
+        self.devices.get(id.as_str())
+    }
     pub fn is_enrolled(&self, id: &DeviceId) -> bool {
-        self.devices.get(id.as_str()).map(|d| !d.revoked).unwrap_or(false)
+        self.devices
+            .get(id.as_str())
+            .map(|d| !d.revoked)
+            .unwrap_or(false)
     }
     pub fn node_by_name(&self, name: &str) -> Option<(&String, &Device)> {
-        self.devices.iter().find(|(_, d)| d.kind == DeviceKind::Node && d.name == name && !d.revoked)
+        self.devices
+            .iter()
+            .find(|(_, d)| d.kind == DeviceKind::Node && d.name == name && !d.revoked)
     }
     pub fn nodes(&self) -> impl Iterator<Item = (&String, &Device)> {
-        self.devices.iter().filter(|(_, d)| d.kind == DeviceKind::Node && !d.revoked)
+        self.devices
+            .iter()
+            .filter(|(_, d)| d.kind == DeviceKind::Node && !d.revoked)
     }
     pub fn anchor(&self) -> Option<(&String, &Device)> {
         self.nodes().find(|(_, d)| d.anchor)
@@ -79,7 +88,10 @@ pub struct Device {
 }
 
 pub fn enrollment_message(device_id: &DeviceId, name: &str, kind: DeviceKind) -> Vec<u8> {
-    let kind = match kind { DeviceKind::Node => "node", DeviceKind::Client => "client" };
+    let kind = match kind {
+        DeviceKind::Node => "node",
+        DeviceKind::Client => "client",
+    };
     format!("orbit-enroll\n{}\n{}\n{}", device_id.as_str(), name, kind).into_bytes()
 }
 
@@ -164,7 +176,13 @@ pub enum Runtime {
 
 impl Default for Runtime {
     fn default() -> Self {
-        Runtime::Command { start: String::new(), stop: String::new(), status: String::new(), logs: String::new(), update: String::new() }
+        Runtime::Command {
+            start: String::new(),
+            stop: String::new(),
+            status: String::new(),
+            logs: String::new(),
+            update: String::new(),
+        }
     }
 }
 
@@ -211,15 +229,27 @@ pub const DEFAULT_EMBED_MODEL: &str = "qwen3-embedding-0.6b";
 
 impl ModelsConfig {
     pub fn embed_model(&self) -> &str {
-        if self.embed.trim().is_empty() { DEFAULT_EMBED_MODEL } else { self.embed.trim() }
+        if self.embed.trim().is_empty() {
+            DEFAULT_EMBED_MODEL
+        } else {
+            self.embed.trim()
+        }
     }
 }
 
 impl Default for ModelsConfig {
     fn default() -> Self {
         ModelsConfig {
-            quick: TierConfig { model: "google/gemma-4-26b-a4b".into(), resident: true, context: 32768 },
-            work: TierConfig { model: "qwen/qwen3.8-27b".into(), resident: false, context: 65536 },
+            quick: TierConfig {
+                model: "google/gemma-4-26b-a4b".into(),
+                resident: true,
+                context: 32768,
+            },
+            work: TierConfig {
+                model: "qwen/qwen3.8-27b".into(),
+                resident: false,
+                context: 65536,
+            },
             work_idle_unload_secs: 600,
             embed: DEFAULT_EMBED_MODEL.into(),
         }

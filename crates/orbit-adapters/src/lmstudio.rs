@@ -14,13 +14,13 @@
 use crate::common::{self, empty_input, intent, json_response, map_reqwest, parse_input};
 use async_trait::async_trait;
 use orbit_core::{
-    now_ms, Adapter, AdapterContext, AdapterFactory, ChatRequest, ChatResponse, ErrorCode, Glance, GlanceMetric,
-    IntentCtx, IntentDef, OrbitError, Permission, Result, SearchHit, Tier,
+    now_ms, Adapter, AdapterContext, AdapterFactory, ChatRequest, ChatResponse, ErrorCode, Glance,
+    GlanceMetric, IntentCtx, IntentDef, OrbitError, Permission, Result, SearchHit, Tier,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub const KIND: &str = "lmstudio";
 const CHAT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -29,7 +29,9 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(600);
 pub struct LmStudioFactory;
 
 impl AdapterFactory for LmStudioFactory {
-    fn kind(&self) -> &str { KIND }
+    fn kind(&self) -> &str {
+        KIND
+    }
     fn build(&self, ctx: AdapterContext) -> anyhow::Result<Arc<dyn Adapter>> {
         Ok(Arc::new(LmStudioAdapter::new(ctx)?))
     }
@@ -67,8 +69,14 @@ impl LmStudioAdapter {
             &common::settings_str(s, "base_url").unwrap_or_else(|| "http://127.0.0.1:1234".into()),
             "lmstudio",
         )?;
-        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(15)).build()?;
-        let chat_http = reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(CHAT_TIMEOUT).build()?;
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
+            .build()?;
+        let chat_http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(CHAT_TIMEOUT)
+            .build()?;
         Ok(LmStudioAdapter {
             base,
             token_secret: common::settings_str(s, "api_token_secret"),
@@ -89,9 +97,20 @@ impl LmStudioAdapter {
         self.ctx.id.clone()
     }
 
-    fn req(&self, client: &reqwest::Client, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        let mut r = client.request(method, format!("{}{}", self.base, path)).header("Accept", "application/json");
-        if let Some(t) = self.token_secret.as_ref().and_then(|n| self.ctx.secrets.get_or_env(n)) {
+    fn req(
+        &self,
+        client: &reqwest::Client,
+        method: reqwest::Method,
+        path: &str,
+    ) -> reqwest::RequestBuilder {
+        let mut r = client
+            .request(method, format!("{}{}", self.base, path))
+            .header("Accept", "application/json");
+        if let Some(t) = self
+            .token_secret
+            .as_ref()
+            .and_then(|n| self.ctx.secrets.get_or_env(n))
+        {
             r = r.bearer_auth(t);
         }
         r
@@ -99,10 +118,17 @@ impl LmStudioAdapter {
 
     /// All downloaded models with load state.
     pub async fn models(&self) -> Result<Vec<ModelInfo>> {
-        let resp = self.req(&self.http, reqwest::Method::GET, "/api/v0/models").send().await.map_err(|e| map_reqwest("lmstudio", e))?;
+        let resp = self
+            .req(&self.http, reqwest::Method::GET, "/api/v0/models")
+            .send()
+            .await
+            .map_err(|e| map_reqwest("lmstudio", e))?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
-            let resp =
-                self.req(&self.http, reqwest::Method::GET, "/api/v1/models").send().await.map_err(|e| map_reqwest("lmstudio", e))?;
+            let resp = self
+                .req(&self.http, reqwest::Method::GET, "/api/v1/models")
+                .send()
+                .await
+                .map_err(|e| map_reqwest("lmstudio", e))?;
             let v = json_response("lmstudio", resp).await?;
             return Ok(parse_models_v1(&v));
         }
@@ -133,7 +159,10 @@ impl LmStudioAdapter {
 
     async fn lms(&self, args: &[&str]) -> Result<String> {
         let bin = self.lms_bin();
-        let fut = tokio::process::Command::new(&bin).args(args).kill_on_drop(true).output();
+        let fut = tokio::process::Command::new(&bin)
+            .args(args)
+            .kill_on_drop(true)
+            .output();
         let out = tokio::time::timeout(LOAD_TIMEOUT, fut)
             .await
             .map_err(|_| OrbitError::unavailable("lmstudio: lms CLI timed out"))?
@@ -155,25 +184,42 @@ impl LmStudioAdapter {
         let start = Instant::now();
         let body = json!({"model": model});
         let resp = self
-            .req(&self.chat_http, reqwest::Method::POST, "/api/v1/models/load")
+            .req(
+                &self.chat_http,
+                reqwest::Method::POST,
+                "/api/v1/models/load",
+            )
             .json(&body)
             .send()
             .await
             .map_err(|e| map_reqwest("lmstudio", e))?;
         let status = resp.status();
-        if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+        if status == reqwest::StatusCode::NOT_FOUND
+            || status == reqwest::StatusCode::METHOD_NOT_ALLOWED
+        {
             let text = resp.text().await.unwrap_or_default();
             // A 404 that names the model means the model is missing, not the endpoint.
             if text.contains(model) && text.to_lowercase().contains("not found") {
-                return Err(OrbitError::not_found(format!("lmstudio: model {model} not found")));
+                return Err(OrbitError::not_found(format!(
+                    "lmstudio: model {model} not found"
+                )));
             }
-            self.lms(&["load", model, "--yes", "--identifier", model]).await?;
-            return Ok(json!({"model": model, "loaded": true, "via": "cli", "load_ms": start.elapsed().as_millis() as u64}));
+            self.lms(&["load", model, "--yes", "--identifier", model])
+                .await?;
+            return Ok(
+                json!({"model": model, "loaded": true, "via": "cli", "load_ms": start.elapsed().as_millis() as u64}),
+            );
         }
         let v = json_response("lmstudio", resp).await?;
-        let instance = v.get("instance_id").and_then(|i| i.as_str()).unwrap_or(model).to_string();
+        let instance = v
+            .get("instance_id")
+            .and_then(|i| i.as_str())
+            .unwrap_or(model)
+            .to_string();
         tracing::info!(model, instance, "lmstudio: loaded model");
-        Ok(json!({"model": model, "instance_id": instance, "loaded": true, "via": "http", "load_ms": start.elapsed().as_millis() as u64}))
+        Ok(
+            json!({"model": model, "instance_id": instance, "loaded": true, "via": "http", "load_ms": start.elapsed().as_millis() as u64}),
+        )
     }
 
     pub async fn unload(&self, model: &str) -> Result<Value> {
@@ -185,10 +231,14 @@ impl LmStudioAdapter {
             .await
             .map_err(|e| map_reqwest("lmstudio", e))?;
         let status = resp.status();
-        if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+        if status == reqwest::StatusCode::NOT_FOUND
+            || status == reqwest::StatusCode::METHOD_NOT_ALLOWED
+        {
             let text = resp.text().await.unwrap_or_default();
             if text.contains(model) {
-                return Err(OrbitError::not_found(format!("lmstudio: model {model} is not loaded")));
+                return Err(OrbitError::not_found(format!(
+                    "lmstudio: model {model} is not loaded"
+                )));
             }
             self.lms(&["unload", model]).await?;
             return Ok(json!({"model": model, "unloaded": true, "via": "cli"}));
@@ -221,15 +271,25 @@ impl LmStudioAdapter {
         let tier = req.tier.unwrap_or(Tier::Quick);
         let (configured, forced) = common::chat_model(&req, || self.tier_model(tier));
         if configured.trim().is_empty() {
-            return Err(OrbitError::unavailable(format!("llm.chat: no model configured for tier {tier:?}")));
+            return Err(OrbitError::unavailable(format!(
+                "llm.chat: no model configured for tier {tier:?}"
+            )));
         }
         let models = self.models().await.map_err(|e| {
-            if e.code == ErrorCode::Unavailable { e } else { OrbitError::unavailable(format!("llm.chat: {}", e.message)) }
+            if e.code == ErrorCode::Unavailable {
+                e
+            } else {
+                OrbitError::unavailable(format!("llm.chat: {}", e.message))
+            }
         })?;
         let info = match find_model(&models, &configured) {
             Some(m) => m.clone(),
             // A model the user picked that is gone won't come back by waiting.
-            None if forced => return Err(OrbitError::invalid(format!("model {configured} is not downloaded in LM Studio"))),
+            None if forced => {
+                return Err(OrbitError::invalid(format!(
+                    "model {configured} is not downloaded in LM Studio"
+                )))
+            }
             None => {
                 return Err(OrbitError::unavailable(format!(
                     "llm.chat: model {configured} ({tier:?} tier) is not downloaded in LM Studio"
@@ -239,9 +299,13 @@ impl LmStudioAdapter {
         // The quick tier's model stays loaded; anything else unloads after the idle time.
         let resident = match forced {
             false => tier == Tier::Quick,
-            true => find_model(&models, &self.tier_model(Tier::Quick)).is_some_and(|q| q.id == info.id),
+            true => {
+                find_model(&models, &self.tier_model(Tier::Quick)).is_some_and(|q| q.id == info.id)
+            }
         };
-        let progress = req.stream_id.as_deref().map(|id| common::Progress::new(self.ctx.events.clone(), &self.ctx.node_name, id, &info.id));
+        let progress = req.stream_id.as_deref().map(|id| {
+            common::Progress::new(self.ctx.events.clone(), &self.ctx.node_name, id, &info.id)
+        });
         if let Some(p) = &progress {
             p.set_stage(if info.loaded { "reading" } else { "loading" });
         }
@@ -263,7 +327,8 @@ impl LmStudioAdapter {
             Some(p) => {
                 // The work tier loads just in time inside the request: watch for the end of
                 // the load to switch "loading" to "reading".
-                let _watch = (p.stage() == "loading").then(|| self.watch_load(p.clone(), info.id.clone()));
+                let _watch =
+                    (p.stage() == "loading").then(|| self.watch_load(p.clone(), info.id.clone()));
                 if resident {
                     p.set_stage("reading");
                 }
@@ -272,7 +337,11 @@ impl LmStudioAdapter {
             None => self.chat_once(body).await?,
         };
         let out = ChatResponse {
-            model: if out.model.is_empty() { info.id.clone() } else { out.model },
+            model: if out.model.is_empty() {
+                info.id.clone()
+            } else {
+                out.model
+            },
             tier: Some(tier),
             duration_ms: start.elapsed().as_millis() as u64,
             ..out
@@ -286,7 +355,11 @@ impl LmStudioAdapter {
 
     async fn post_chat(&self, body: &Value) -> Result<reqwest::Response> {
         let resp = self
-            .req(&self.chat_http, reqwest::Method::POST, "/v1/chat/completions")
+            .req(
+                &self.chat_http,
+                reqwest::Method::POST,
+                "/v1/chat/completions",
+            )
             .json(body)
             .send()
             .await
@@ -294,30 +367,53 @@ impl LmStudioAdapter {
         if resp.status().is_success() {
             return Ok(resp);
         }
-        let err = json_response("lmstudio", resp).await.err().unwrap_or_else(|| OrbitError::internal("lmstudio: request failed"));
+        let err = json_response("lmstudio", resp)
+            .await
+            .err()
+            .unwrap_or_else(|| OrbitError::internal("lmstudio: request failed"));
         Err(chat_error(err))
     }
 
     async fn chat_once(&self, body: Value) -> Result<ChatResponse> {
         let resp = self.post_chat(&body).await?;
         let v = json_response("lmstudio", resp).await.map_err(chat_error)?;
-        let msg = v.pointer("/choices/0/message").ok_or_else(|| OrbitError::internal("lmstudio: response has no choices"))?;
+        let msg = v
+            .pointer("/choices/0/message")
+            .ok_or_else(|| OrbitError::internal("lmstudio: response has no choices"))?;
         let content = match msg.get("content") {
             Some(Value::String(s)) => s.clone(),
-            Some(Value::Array(parts)) => parts.iter().filter_map(|p| p.get("text").and_then(|t| t.as_str())).collect::<Vec<_>>().join(""),
+            Some(Value::Array(parts)) => parts
+                .iter()
+                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                .collect::<Vec<_>>()
+                .join(""),
             _ => String::new(),
         };
         Ok(ChatResponse {
             content: strip_think(&content),
-            model: v.get("model").and_then(|m| m.as_str()).unwrap_or_default().to_string(),
-            prompt_tokens: v.pointer("/usage/prompt_tokens").and_then(|t| t.as_u64()).unwrap_or(0) as u32,
-            completion_tokens: v.pointer("/usage/completion_tokens").and_then(|t| t.as_u64()).unwrap_or(0) as u32,
+            model: v
+                .get("model")
+                .and_then(|m| m.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            prompt_tokens: v
+                .pointer("/usage/prompt_tokens")
+                .and_then(|t| t.as_u64())
+                .unwrap_or(0) as u32,
+            completion_tokens: v
+                .pointer("/usage/completion_tokens")
+                .and_then(|t| t.as_u64())
+                .unwrap_or(0) as u32,
             ..Default::default()
         })
     }
 
     /// Server-sent events from `/v1/chat/completions` with `stream: true`.
-    async fn chat_streamed(&self, mut body: Value, progress: &common::Progress) -> Result<ChatResponse> {
+    async fn chat_streamed(
+        &self,
+        mut body: Value,
+        progress: &common::Progress,
+    ) -> Result<ChatResponse> {
         body["stream"] = json!(true);
         body["stream_options"] = json!({"include_usage": true});
         let mut resp = self.post_chat(&body).await?;
@@ -342,7 +438,11 @@ impl LmStudioAdapter {
             content: strip_think(&acc.content),
             model: acc.model.clone(),
             prompt_tokens: acc.prompt_tokens,
-            completion_tokens: if acc.completion_tokens > 0 { acc.completion_tokens } else { acc.deltas },
+            completion_tokens: if acc.completion_tokens > 0 {
+                acc.completion_tokens
+            } else {
+                acc.deltas
+            },
             ..Default::default()
         })
     }
@@ -383,17 +483,34 @@ impl LmStudioAdapter {
         let cfg = (self.ctx.config_snapshot)();
         let wanted = cfg.models.embed_model().to_string();
         let models = self.models().await.map_err(|e| {
-            if e.code == ErrorCode::Unavailable { e } else { OrbitError::unavailable(format!("llm.embed: {}", e.message)) }
+            if e.code == ErrorCode::Unavailable {
+                e
+            } else {
+                OrbitError::unavailable(format!("llm.embed: {}", e.message))
+            }
         })?;
-        let info = common::find_embedding_model(&models, &wanted, |m| m.id.as_str(), |m| m.kind.starts_with("embedding"))
-            .cloned()
-            .ok_or_else(|| OrbitError::unavailable(format!("llm.embed: embedding model {wanted} is not downloaded in LM Studio")))?;
+        let info = common::find_embedding_model(
+            &models,
+            &wanted,
+            |m| m.id.as_str(),
+            |m| m.kind.starts_with("embedding"),
+        )
+        .cloned()
+        .ok_or_else(|| {
+            OrbitError::unavailable(format!(
+                "llm.embed: embedding model {wanted} is not downloaded in LM Studio"
+            ))
+        })?;
         if !info.loaded {
             if let Err(e) = self.load(&info.id).await {
                 tracing::warn!(model = %info.id, error = %e, "lmstudio: explicit load of the embedding model failed; relying on JIT");
             }
         }
-        let input: Vec<String> = req.texts.iter().map(|t| orbit_core::embed_input(&info.id, &req.kind, t)).collect();
+        let input: Vec<String> = req
+            .texts
+            .iter()
+            .map(|t| orbit_core::embed_input(&info.id, &req.kind, t))
+            .collect();
         let body = json!({"model": info.id, "input": input});
         let resp = self
             .req(&self.chat_http, reqwest::Method::POST, "/v1/embeddings")
@@ -403,13 +520,21 @@ impl LmStudioAdapter {
             .map_err(|e| map_reqwest("lmstudio", e))?;
         let v = json_response("lmstudio", resp).await.map_err(chat_error)?;
         let vectors = parse_embeddings(&v, req.texts.len())?;
-        Ok(orbit_core::EmbedResponse { dims: vectors.first().map(|x| x.len()).unwrap_or(0), model: info.id, vectors })
+        Ok(orbit_core::EmbedResponse {
+            dims: vectors.first().map(|x| x.len()).unwrap_or(0),
+            model: info.id,
+            vectors,
+        })
     }
 
     async fn status(&self) -> Value {
         match self.models().await {
             Ok(models) => {
-                let loaded: Vec<&str> = models.iter().filter(|m| m.loaded).map(|m| m.id.as_str()).collect();
+                let loaded: Vec<&str> = models
+                    .iter()
+                    .filter(|m| m.loaded)
+                    .map(|m| m.id.as_str())
+                    .collect();
                 let tiers = self.tier_status(Some(&models)).await;
                 json!({"reachable": true, "loaded": loaded, "tiers": tiers})
             }
@@ -609,13 +734,24 @@ pub fn parse_embeddings(v: &Value, expected: usize) -> Result<Vec<Vec<f32>>> {
         .enumerate()
         .map(|(i, d)| {
             let idx = d["index"].as_u64().map(|x| x as usize).unwrap_or(i);
-            let e = d["embedding"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect()).unwrap_or_default();
+            let e = d["embedding"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_f64())
+                        .map(|x| x as f32)
+                        .collect()
+                })
+                .unwrap_or_default();
             (idx, e)
         })
         .collect();
     rows.sort_by_key(|r| r.0);
     if rows.len() != expected || rows.iter().any(|r| r.1.is_empty()) {
-        return Err(OrbitError::internal(format!("embeddings response has {} vectors for {expected} texts", rows.len())));
+        return Err(OrbitError::internal(format!(
+            "embeddings response has {} vectors for {expected} texts",
+            rows.len()
+        )));
     }
     Ok(rows.into_iter().map(|r| r.1).collect())
 }
@@ -644,28 +780,49 @@ pub struct StreamAcc {
 impl StreamAcc {
     /// Feed one SSE line; true when text or reasoning grew.
     pub fn line(&mut self, line: &str) -> Result<bool> {
-        let Some(data) = line.trim().strip_prefix("data:") else { return Ok(false) };
+        let Some(data) = line.trim().strip_prefix("data:") else {
+            return Ok(false);
+        };
         let data = data.trim();
         if data == "[DONE]" {
             self.done = true;
             return Ok(false);
         }
-        let Ok(v) = serde_json::from_str::<Value>(data) else { return Ok(false) };
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            return Ok(false);
+        };
         if let Some(err) = v.get("error") {
-            let msg = err.get("message").and_then(|m| m.as_str()).map(String::from).unwrap_or_else(|| err.to_string());
+            let msg = err
+                .get("message")
+                .and_then(|m| m.as_str())
+                .map(String::from)
+                .unwrap_or_else(|| err.to_string());
             return Err(OrbitError::internal(format!("lmstudio: {msg}")));
         }
         if let Some(m) = v.get("model").and_then(|m| m.as_str()) {
             self.model = m.into();
         }
         if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
-            self.prompt_tokens = u.get("prompt_tokens").and_then(|t| t.as_u64()).unwrap_or(0) as u32;
-            self.completion_tokens = u.get("completion_tokens").and_then(|t| t.as_u64()).unwrap_or(0) as u32;
+            self.prompt_tokens =
+                u.get("prompt_tokens").and_then(|t| t.as_u64()).unwrap_or(0) as u32;
+            self.completion_tokens = u
+                .get("completion_tokens")
+                .and_then(|t| t.as_u64())
+                .unwrap_or(0) as u32;
         }
-        let Some(delta) = v.pointer("/choices/0/delta") else { return Ok(false) };
+        let Some(delta) = v.pointer("/choices/0/delta") else {
+            return Ok(false);
+        };
         let mut grew = false;
-        for (key, target) in [("reasoning_content", &mut self.reasoning_field), ("content", &mut self.content)] {
-            if let Some(t) = delta.get(key).and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
+        for (key, target) in [
+            ("reasoning_content", &mut self.reasoning_field),
+            ("content", &mut self.content),
+        ] {
+            if let Some(t) = delta
+                .get(key)
+                .and_then(|t| t.as_str())
+                .filter(|t| !t.is_empty())
+            {
                 target.push_str(t);
                 grew = true;
             }
@@ -677,7 +834,9 @@ impl StreamAcc {
     }
 
     /// The reply so far without reasoning (an unterminated `<think>` hides the rest).
-    pub fn visible(&self) -> String { strip_think(&self.content) }
+    pub fn visible(&self) -> String {
+        strip_think(&self.content)
+    }
 
     /// Reasoning so far: the separate field, or an inline `<think>` block still open.
     pub fn reasoning(&self) -> String {
@@ -692,7 +851,12 @@ impl StreamAcc {
 }
 
 fn parse_models_v0(v: &Value) -> Vec<ModelInfo> {
-    let s = |m: &Value, k: &str| m.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let s = |m: &Value, k: &str| {
+        m.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
     v.get("data")
         .and_then(|d| d.as_array())
         .map(|a| {
@@ -707,7 +871,11 @@ fn parse_models_v0(v: &Value) -> Vec<ModelInfo> {
                         arch: s(m, "arch"),
                         quantization: s(m, "quantization"),
                         loaded: state == "loaded",
-                        state: if state.is_empty() { "not-loaded".into() } else { state },
+                        state: if state.is_empty() {
+                            "not-loaded".into()
+                        } else {
+                            state
+                        },
                         max_context_length: m.get("max_context_length").and_then(|c| c.as_u64()),
                     }
                 })
@@ -717,27 +885,53 @@ fn parse_models_v0(v: &Value) -> Vec<ModelInfo> {
 }
 
 fn parse_models_v1(v: &Value) -> Vec<ModelInfo> {
-    let s = |m: &Value, k: &str| m.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let s = |m: &Value, k: &str| {
+        m.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
     v.get("models")
         .or_else(|| v.get("data"))
         .and_then(|d| d.as_array())
         .map(|a| {
             a.iter()
                 .filter_map(|m| {
-                    let id = m.get("key").or_else(|| m.get("id")).and_then(|i| i.as_str())?.to_string();
-                    let loaded = m.get("loaded_instances").and_then(|l| l.as_array()).map(|l| !l.is_empty()).unwrap_or(false);
+                    let id = m
+                        .get("key")
+                        .or_else(|| m.get("id"))
+                        .and_then(|i| i.as_str())?
+                        .to_string();
+                    let loaded = m
+                        .get("loaded_instances")
+                        .and_then(|l| l.as_array())
+                        .map(|l| !l.is_empty())
+                        .unwrap_or(false);
                     let quant = match m.get("quantization") {
                         Some(Value::String(q)) => q.clone(),
-                        Some(Value::Object(q)) => q.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string(),
+                        Some(Value::Object(q)) => q
+                            .get("name")
+                            .and_then(|n| n.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
                         _ => String::new(),
                     };
                     Some(ModelInfo {
                         id,
                         kind: s(m, "type"),
                         publisher: s(m, "publisher"),
-                        arch: m.get("architecture").or_else(|| m.get("arch")).and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+                        arch: m
+                            .get("architecture")
+                            .or_else(|| m.get("arch"))
+                            .and_then(|x| x.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
                         quantization: quant,
-                        state: if loaded { "loaded".into() } else { "not-loaded".into() },
+                        state: if loaded {
+                            "loaded".into()
+                        } else {
+                            "not-loaded".into()
+                        },
                         loaded,
                         max_context_length: m.get("max_context_length").and_then(|c| c.as_u64()),
                     })
@@ -768,12 +962,17 @@ fn validate_chat(req: &ChatRequest) -> Result<()> {
     }
     for m in &req.messages {
         if !matches!(m.role.as_str(), "system" | "user" | "assistant") {
-            return Err(OrbitError::invalid(format!("llm.chat: invalid role {:?}", m.role)));
+            return Err(OrbitError::invalid(format!(
+                "llm.chat: invalid role {:?}",
+                m.role
+            )));
         }
     }
     if let Some(t) = req.temperature {
         if !(0.0..=2.0).contains(&t) {
-            return Err(OrbitError::invalid("llm.chat: temperature must be within 0..2"));
+            return Err(OrbitError::invalid(
+                "llm.chat: temperature must be within 0..2",
+            ));
         }
     }
     if req.max_tokens == Some(0) {
@@ -781,12 +980,17 @@ fn validate_chat(req: &ChatRequest) -> Result<()> {
     }
     if let Some(s) = &req.json_schema {
         if !s.is_object() {
-            return Err(OrbitError::invalid("llm.chat: json_schema must be an object"));
+            return Err(OrbitError::invalid(
+                "llm.chat: json_schema must be an object",
+            ));
         }
     }
     for i in &req.images {
-        if !(i.starts_with("data:image/") || i.starts_with("http://") || i.starts_with("https://")) {
-            return Err(OrbitError::invalid("llm.chat: images must be data:image/... or http(s) URLs"));
+        if !(i.starts_with("data:image/") || i.starts_with("http://") || i.starts_with("https://"))
+        {
+            return Err(OrbitError::invalid(
+                "llm.chat: images must be data:image/... or http(s) URLs",
+            ));
         }
     }
     if !req.images.is_empty() && !req.messages.iter().any(|m| m.role == "user") {
@@ -796,7 +1000,8 @@ fn validate_chat(req: &ChatRequest) -> Result<()> {
 }
 
 /// Appended to the system prompt when a reply must match a JSON schema.
-pub const SCHEMA_RULE: &str = "Reply with only one JSON object that matches this JSON Schema. No prose, no code fences.";
+pub const SCHEMA_RULE: &str =
+    "Reply with only one JSON object that matches this JSON Schema. No prose, no code fences.";
 
 /// Build the OpenAI-compatible request body.
 pub fn build_chat_body(req: &ChatRequest, model: &str, ttl: Option<u64>) -> Result<Value> {
@@ -809,7 +1014,11 @@ pub fn build_chat_body(req: &ChatRequest, model: &str, ttl: Option<u64>) -> Resu
         .map(|(i, m)| {
             if Some(i) == last_user && !req.images.is_empty() {
                 let mut parts = vec![json!({"type": "text", "text": m.content})];
-                parts.extend(req.images.iter().map(|u| json!({"type": "image_url", "image_url": {"url": u}})));
+                parts.extend(
+                    req.images
+                        .iter()
+                        .map(|u| json!({"type": "image_url", "image_url": {"url": u}})),
+                );
                 json!({"role": m.role, "content": parts})
             } else {
                 json!({"role": m.role, "content": m.content})
@@ -879,16 +1088,24 @@ fn model_input(intent: &str, input: Value) -> Result<String> {
     let i: ModelIn = parse_input(intent, input)?;
     let m = i.model.trim().to_string();
     if m.is_empty() {
-        return Err(OrbitError::invalid(format!("{intent}: model must not be empty")));
+        return Err(OrbitError::invalid(format!(
+            "{intent}: model must not be empty"
+        )));
     }
     Ok(m)
 }
 
 #[async_trait]
 impl Adapter for LmStudioAdapter {
-    fn id(&self) -> &str { &self.ctx.id }
-    fn kind(&self) -> &str { KIND }
-    fn intents(&self) -> Vec<IntentDef> { self.defs() }
+    fn id(&self) -> &str {
+        &self.ctx.id
+    }
+    fn kind(&self) -> &str {
+        KIND
+    }
+    fn intents(&self) -> Vec<IntentDef> {
+        self.defs()
+    }
 
     async fn invoke(&self, _ctx: &IntentCtx, intent: &str, input: Value) -> Result<Value> {
         match intent {
@@ -907,26 +1124,36 @@ impl Adapter for LmStudioAdapter {
             }
             "llm.chat" => {
                 let input = if input.is_null() { json!({}) } else { input };
-                let req: ChatRequest =
-                    serde_json::from_value(input).map_err(|e| OrbitError::invalid(format!("llm.chat: invalid input: {e}")))?;
+                let req: ChatRequest = serde_json::from_value(input)
+                    .map_err(|e| OrbitError::invalid(format!("llm.chat: invalid input: {e}")))?;
                 Ok(serde_json::to_value(self.chat(req).await?)?)
             }
             "llm.status" => {
                 let models = self.models().await.ok();
                 Ok(self.tier_status(models.as_deref()).await)
             }
-            "llm.embed" => Ok(serde_json::to_value(self.embed(common::embed_request(input)?).await?)?),
+            "llm.embed" => Ok(serde_json::to_value(
+                self.embed(common::embed_request(input)?).await?,
+            )?),
             "llm.models" => {
                 let models: Vec<orbit_core::LlmModel> = self
                     .models()
                     .await?
                     .into_iter()
                     .filter(|m| m.kind != "embeddings" && m.kind != "embedding")
-                    .map(|m| orbit_core::LlmModel { title: m.id.clone(), vision: m.kind == "vlm", loaded: m.loaded, id: m.id, size_bytes: 0 })
+                    .map(|m| orbit_core::LlmModel {
+                        title: m.id.clone(),
+                        vision: m.kind == "vlm",
+                        loaded: m.loaded,
+                        id: m.id,
+                        size_bytes: 0,
+                    })
                     .collect();
                 Ok(json!({"models": models}))
             }
-            _ => Err(OrbitError::not_found(format!("lmstudio: unknown intent {intent}"))),
+            _ => Err(OrbitError::not_found(format!(
+                "lmstudio: unknown intent {intent}"
+            ))),
         }
     }
 
@@ -951,10 +1178,24 @@ impl Adapter for LmStudioAdapter {
                 g.summary = if loaded.is_empty() {
                     format!("no models loaded · {} downloaded", models.len())
                 } else {
-                    format!("{} loaded: {}", loaded.len(), loaded.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", "))
+                    format!(
+                        "{} loaded: {}",
+                        loaded.len(),
+                        loaded
+                            .iter()
+                            .map(|m| m.id.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
                 };
-                g.metrics.push(GlanceMetric { label: "Loaded".into(), value: loaded.len().to_string() });
-                g.metrics.push(GlanceMetric { label: "Downloaded".into(), value: models.len().to_string() });
+                g.metrics.push(GlanceMetric {
+                    label: "Loaded".into(),
+                    value: loaded.len().to_string(),
+                });
+                g.metrics.push(GlanceMetric {
+                    label: "Downloaded".into(),
+                    value: models.len().to_string(),
+                });
                 for t in ["quick", "work"] {
                     let st = &tiers[t];
                     let state = if !st["available"].as_bool().unwrap_or(false) {
@@ -995,15 +1236,27 @@ impl Adapter for LmStudioAdapter {
                     "{} · {}{}",
                     m.kind,
                     m.state,
-                    if m.quantization.is_empty() { String::new() } else { format!(" · {}", m.quantization) }
+                    if m.quantization.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {}", m.quantization)
+                    }
                 ),
                 kind: "model".into(),
                 service: self.service_name(),
                 node: self.ctx.node_name.clone(),
                 url: String::new(),
                 score: if m.id.to_lowercase() == q { 1.0 } else { 0.6 },
-                open_intent: if m.loaded { "lmstudio.status".into() } else { "lmstudio.load_model".into() },
-                open_input: if m.loaded { json!({}) } else { json!({"model": m.id}) },
+                open_intent: if m.loaded {
+                    "lmstudio.status".into()
+                } else {
+                    "lmstudio.load_model".into()
+                },
+                open_input: if m.loaded {
+                    json!({})
+                } else {
+                    json!({"model": m.id})
+                },
             })
             .collect())
     }

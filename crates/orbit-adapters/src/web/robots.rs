@@ -14,11 +14,18 @@ pub struct Robots {
 
 impl Robots {
     /// Allow everything (robots.txt missing).
-    pub fn allow_all() -> Self { Robots::default() }
+    pub fn allow_all() -> Self {
+        Robots::default()
+    }
 
     /// Disallow everything (robots.txt unreachable with a server error, per RFC 9309).
     pub fn disallow_all() -> Self {
-        Robots { groups: vec![Group { agents: vec!["*".into()], rules: vec![(false, "/".into())] }] }
+        Robots {
+            groups: vec![Group {
+                agents: vec!["*".into()],
+                rules: vec![(false, "/".into())],
+            }],
+        }
     }
 
     pub fn parse(txt: &str) -> Self {
@@ -27,7 +34,9 @@ impl Robots {
         let mut last_was_agent = false;
         for raw in txt.lines() {
             let line = raw.split('#').next().unwrap_or("").trim();
-            let Some((k, v)) = line.split_once(':') else { continue };
+            let Some((k, v)) = line.split_once(':') else {
+                continue;
+            };
             let key = k.trim().to_ascii_lowercase();
             let val = v.trim();
             match key.as_str() {
@@ -73,10 +82,20 @@ impl Robots {
             return true;
         }
         let agent = agent.to_ascii_lowercase();
-        let specific: Vec<&Group> =
-            self.groups.iter().filter(|g| g.agents.iter().any(|a| a != "*" && agent.starts_with(a.as_str()))).collect();
+        let specific: Vec<&Group> = self
+            .groups
+            .iter()
+            .filter(|g| {
+                g.agents
+                    .iter()
+                    .any(|a| a != "*" && agent.starts_with(a.as_str()))
+            })
+            .collect();
         let groups = if specific.is_empty() {
-            self.groups.iter().filter(|g| g.agents.iter().any(|a| a == "*")).collect()
+            self.groups
+                .iter()
+                .filter(|g| g.agents.iter().any(|a| a == "*"))
+                .collect()
         } else {
             specific
         };
@@ -87,7 +106,9 @@ impl Robots {
                     let len = pat.len();
                     best = match best {
                         None => Some((len, *allow)),
-                        Some((bl, ba)) if len > bl || (len == bl && *allow && !ba) => Some((len, *allow)),
+                        Some((bl, ba)) if len > bl || (len == bl && *allow && !ba) => {
+                            Some((len, *allow))
+                        }
                         b => b,
                     };
                 }
@@ -142,6 +163,8 @@ mod tests {
         assert!(!Robots::disallow_all().allowed("OrbitBot", "/x"));
         // Equal length: allow wins.
         assert!(Robots::parse("User-agent: *\nDisallow: /a\nAllow: /a\n").allowed("OrbitBot", "/a"));
-        assert!(!Robots::parse("User-agent: *\nDisallow: /*/secret\n").allowed("OrbitBot", "/x/secret"));
+        assert!(
+            !Robots::parse("User-agent: *\nDisallow: /*/secret\n").allowed("OrbitBot", "/x/secret")
+        );
     }
 }

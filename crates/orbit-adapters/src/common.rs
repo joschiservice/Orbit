@@ -47,7 +47,8 @@ pub fn intent(
 /// Deserialize intent input; `null` is treated as `{}`. Errors are `invalid_input`.
 pub fn parse_input<T: DeserializeOwned>(intent: &str, input: Value) -> Result<T> {
     let input = if input.is_null() { json!({}) } else { input };
-    serde_json::from_value(input).map_err(|e| OrbitError::invalid(format!("{intent}: invalid input: {e}")))
+    serde_json::from_value(input)
+        .map_err(|e| OrbitError::invalid(format!("{intent}: invalid input: {e}")))
 }
 
 /// Map a transport-level reqwest error.
@@ -108,7 +109,8 @@ pub async fn json_response(service: &str, resp: reqwest::Response) -> Result<Val
     if text.trim().is_empty() {
         return Ok(Value::Null);
     }
-    serde_json::from_str(&text).map_err(|e| OrbitError::internal(format!("{service}: invalid JSON response: {e}")))
+    serde_json::from_str(&text)
+        .map_err(|e| OrbitError::internal(format!("{service}: invalid JSON response: {e}")))
 }
 
 /// Truncate to at most `max` chars on a char boundary.
@@ -131,21 +133,34 @@ pub fn strip_tags(s: &str) -> String {
             _ => {}
         }
     }
-    let out = out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'");
+    let out = out
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'");
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn settings_str(settings: &Value, key: &str) -> Option<String> {
-    settings.get(key).and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    settings
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 pub fn settings_u64(settings: &Value, key: &str) -> Option<u64> {
-    settings.get(key).and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+    settings.get(key).and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+    })
 }
 
 /// Normalize a base URL: must be http(s), trailing slash removed.
 pub fn base_url(raw: &str, what: &str) -> anyhow::Result<String> {
-    let u = url::Url::parse(raw).map_err(|e| anyhow::anyhow!("{what}: invalid base_url {raw:?}: {e}"))?;
+    let u = url::Url::parse(raw)
+        .map_err(|e| anyhow::anyhow!("{what}: invalid base_url {raw:?}: {e}"))?;
     if u.scheme() != "http" && u.scheme() != "https" {
         anyhow::bail!("{what}: base_url must be http(s): {raw}");
     }
@@ -155,7 +170,11 @@ pub fn base_url(raw: &str, what: &str) -> anyhow::Result<String> {
 /// Thousands separator for glance summaries.
 pub fn fmt_count(n: u64) -> String {
     let digits: Vec<char> = n.to_string().chars().collect();
-    let groups: Vec<String> = digits.rchunks(3).rev().map(|g| g.iter().collect()).collect();
+    let groups: Vec<String> = digits
+        .rchunks(3)
+        .rev()
+        .map(|g| g.iter().collect())
+        .collect();
     groups.join(",")
 }
 
@@ -169,11 +188,26 @@ mod tests {
         assert_eq!(fmt_count(12), "12");
         assert_eq!(fmt_count(1234567), "1,234,567");
         assert_eq!(truncate_chars("häll", 2), "hä");
-        assert_eq!(strip_tags("a <b>zebra</b>  &amp; <span class=\"match\">x</span>"), "a zebra & x");
-        assert_eq!(map_status("x", reqwest::StatusCode::NOT_FOUND, "").code, ErrorCode::NotFound);
-        assert_eq!(map_status("x", reqwest::StatusCode::FORBIDDEN, "").code, ErrorCode::PermissionDenied);
-        assert_eq!(map_status("x", reqwest::StatusCode::UNAUTHORIZED, "").code, ErrorCode::PermissionDenied);
-        assert_eq!(map_status("x", reqwest::StatusCode::BAD_GATEWAY, "").code, ErrorCode::Unavailable);
+        assert_eq!(
+            strip_tags("a <b>zebra</b>  &amp; <span class=\"match\">x</span>"),
+            "a zebra & x"
+        );
+        assert_eq!(
+            map_status("x", reqwest::StatusCode::NOT_FOUND, "").code,
+            ErrorCode::NotFound
+        );
+        assert_eq!(
+            map_status("x", reqwest::StatusCode::FORBIDDEN, "").code,
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            map_status("x", reqwest::StatusCode::UNAUTHORIZED, "").code,
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            map_status("x", reqwest::StatusCode::BAD_GATEWAY, "").code,
+            ErrorCode::Unavailable
+        );
     }
 }
 
@@ -196,21 +230,44 @@ impl Progress {
     const REASONING_TAIL: usize = 400;
 
     pub fn new(events: orbit_core::EventBus, node: &str, stream_id: &str, model: &str) -> Self {
-        let data = orbit_core::LlmProgress { stream_id: stream_id.into(), model: model.into(), ..Default::default() };
-        Progress { inner: std::sync::Arc::new(std::sync::Mutex::new(ProgressInner { events: events.clone(), node: node.into(), data, last: None })) }
+        let data = orbit_core::LlmProgress {
+            stream_id: stream_id.into(),
+            model: model.into(),
+            ..Default::default()
+        };
+        Progress {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(ProgressInner {
+                events: events.clone(),
+                node: node.into(),
+                data,
+                last: None,
+            })),
+        }
     }
 
-    pub fn stage(&self) -> String { self.inner.lock().unwrap().data.stage.clone() }
+    pub fn stage(&self) -> String {
+        self.inner.lock().unwrap().data.stage.clone()
+    }
 
     /// Move to `stage` (emits right away when it changes).
-    pub fn set_stage(&self, stage: &str) { self.update(|d| d.stage = stage.into()) }
+    pub fn set_stage(&self, stage: &str) {
+        self.update(|d| d.stage = stage.into())
+    }
 
     /// Reply text and reasoning so far; the stage follows from what is arriving.
     pub fn tokens(&self, text: &str, reasoning: &str) {
         self.update(|d| {
-            d.stage = if text.trim().is_empty() && !reasoning.is_empty() { "thinking" } else { "writing" }.into();
+            d.stage = if text.trim().is_empty() && !reasoning.is_empty() {
+                "thinking"
+            } else {
+                "writing"
+            }
+            .into();
             d.text = text.into();
-            let skip = reasoning.chars().count().saturating_sub(Self::REASONING_TAIL);
+            let skip = reasoning
+                .chars()
+                .count()
+                .saturating_sub(Self::REASONING_TAIL);
             d.reasoning = reasoning.chars().skip(skip).collect();
         })
     }
@@ -223,7 +280,11 @@ impl Progress {
         if g.data.stage != before || due {
             g.last = Some(std::time::Instant::now());
             let payload = serde_json::to_value(&g.data).unwrap_or_default();
-            g.events.emit(orbit_core::Event::new(orbit_core::LLM_PROGRESS, g.node.clone(), payload));
+            g.events.emit(orbit_core::Event::new(
+                orbit_core::LLM_PROGRESS,
+                g.node.clone(),
+                payload,
+            ));
         }
     }
 }
@@ -232,7 +293,9 @@ impl Progress {
 pub struct AbortOnDrop(pub tokio::task::JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
-    fn drop(&mut self) { self.0.abort() }
+    fn drop(&mut self) {
+        self.0.abort()
+    }
 }
 
 /// The internal `llm.models` intent: chat models this node can run (for model pickers).
@@ -261,8 +324,16 @@ pub fn llm_models_def(adapter: &str, node: &str) -> IntentDef {
 
 /// The model a chat uses: the forced one (`ChatRequest.model`) or the tier's.
 /// Returns `(model, forced)`.
-pub fn chat_model(req: &orbit_core::ChatRequest, tier_model: impl FnOnce() -> String) -> (String, bool) {
-    match req.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+pub fn chat_model(
+    req: &orbit_core::ChatRequest,
+    tier_model: impl FnOnce() -> String,
+) -> (String, bool) {
+    match req
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    {
         Some(m) => (m.to_string(), true),
         None => (tier_model(), false),
     }
@@ -300,13 +371,18 @@ pub fn llm_embed_def(adapter: &str, node: &str) -> IntentDef {
 
 /// Parse and check `llm.embed` input.
 pub fn embed_request(input: Value) -> Result<orbit_core::EmbedRequest> {
-    let req: orbit_core::EmbedRequest =
-        serde_json::from_value(input).map_err(|e| OrbitError::invalid(format!("llm.embed: invalid input: {e}")))?;
+    let req: orbit_core::EmbedRequest = serde_json::from_value(input)
+        .map_err(|e| OrbitError::invalid(format!("llm.embed: invalid input: {e}")))?;
     if req.texts.is_empty() || req.texts.len() > orbit_core::EMBED_MAX_TEXTS {
-        return Err(OrbitError::invalid(format!("llm.embed: send 1 to {} texts", orbit_core::EMBED_MAX_TEXTS)));
+        return Err(OrbitError::invalid(format!(
+            "llm.embed: send 1 to {} texts",
+            orbit_core::EMBED_MAX_TEXTS
+        )));
     }
     if !matches!(req.kind.as_str(), "" | "document" | "query") {
-        return Err(OrbitError::invalid("llm.embed: kind must be document or query"));
+        return Err(OrbitError::invalid(
+            "llm.embed: kind must be document or query",
+        ));
     }
     Ok(req)
 }
@@ -314,7 +390,12 @@ pub fn embed_request(input: Value) -> Result<orbit_core::EmbedRequest> {
 /// An embedding model by configured name: exact or without the publisher, else the first
 /// embedding model whose id contains it (`qwen3-embedding-0.6b` finds
 /// `text-embedding-qwen3-embedding-0.6b`).
-pub fn find_embedding_model<'a, M>(models: &'a [M], wanted: &str, id: impl Fn(&M) -> &str, is_embedding: impl Fn(&M) -> bool) -> Option<&'a M> {
+pub fn find_embedding_model<'a, M>(
+    models: &'a [M],
+    wanted: &str,
+    id: impl Fn(&M) -> &str,
+    is_embedding: impl Fn(&M) -> bool,
+) -> Option<&'a M> {
     let w = wanted.trim().to_ascii_lowercase();
     if w.is_empty() {
         return None;
@@ -324,6 +405,10 @@ pub fn find_embedding_model<'a, M>(models: &'a [M], wanted: &str, id: impl Fn(&M
     embeds
         .iter()
         .find(|m| id(m).eq_ignore_ascii_case(&w) || tail(id(m)) == tail(&w))
-        .or_else(|| embeds.iter().find(|m| id(m).to_ascii_lowercase().contains(&tail(&w))))
+        .or_else(|| {
+            embeds
+                .iter()
+                .find(|m| id(m).to_ascii_lowercase().contains(&tail(&w)))
+        })
         .copied()
 }

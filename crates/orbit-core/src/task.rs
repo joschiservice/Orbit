@@ -34,9 +34,17 @@ pub enum Trigger {
     /// Fixed interval.
     Interval { every_secs: u64 },
     /// Cron expression with seconds field optional, e.g. "0 8 * * Mon-Fri" (local time of anchor).
-    Cron { expr: String, #[serde(default)] tz: String },
+    Cron {
+        expr: String,
+        #[serde(default)]
+        tz: String,
+    },
     /// React to an event (glob on event name) instead of polling.
-    Event { name: String, #[serde(default)] filter: Option<Condition> },
+    Event {
+        name: String,
+        #[serde(default)]
+        filter: Option<Condition>,
+    },
 }
 
 /// Deterministic part of the check: call an intent, then evaluate a condition.
@@ -59,15 +67,32 @@ pub struct Check {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Condition {
     /// Compare the value at a dotted path (`result.count`, `result.items.0.title`).
-    Compare { path: String, cmp: Cmp, value: serde_json::Value },
+    Compare {
+        path: String,
+        cmp: Cmp,
+        value: serde_json::Value,
+    },
     /// Value at path is a string containing `needle` (case-insensitive).
-    Contains { path: String, needle: String },
+    Contains {
+        path: String,
+        needle: String,
+    },
     /// Value at path differs from the same path in `last` (first run: false).
-    Changed { path: String },
-    Exists { path: String },
-    And { all: Vec<Condition> },
-    Or { any: Vec<Condition> },
-    Not { cond: Box<Condition> },
+    Changed {
+        path: String,
+    },
+    Exists {
+        path: String,
+    },
+    And {
+        all: Vec<Condition>,
+    },
+    Or {
+        any: Vec<Condition>,
+    },
+    Not {
+        cond: Box<Condition>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,17 +114,31 @@ pub struct FuzzyCheck {
     pub tier: Tier,
 }
 
-fn default_quick() -> Tier { Tier::Quick }
+fn default_quick() -> Tier {
+    Tier::Quick
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
     /// Push notification; templates may use `{{result.x}}`, `{{event.payload.x}}`, `{{diff}}`, `{{fuzzy.reason}}`.
-    Notify { title: String, body: String, #[serde(default)] url: String },
+    Notify {
+        title: String,
+        body: String,
+        #[serde(default)]
+        url: String,
+    },
     /// Call an intent (subject to permission: write needs a grant on the task).
-    Intent { intent: String, input: serde_json::Value },
+    Intent {
+        intent: String,
+        input: serde_json::Value,
+    },
     /// Create an approval request; on approval, run the inner intent.
-    AskFirst { intent: String, input: serde_json::Value, prompt: String },
+    AskFirst {
+        intent: String,
+        input: serde_json::Value,
+        prompt: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

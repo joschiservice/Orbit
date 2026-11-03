@@ -17,7 +17,11 @@ use orbit_mail::service::Service;
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "orbit-mail", version, about = "Orbit mail service: IMAP sync, search and archive")]
+#[command(
+    name = "orbit-mail",
+    version,
+    about = "Orbit mail service: IMAP sync, search and archive"
+)]
 struct Opt {
     /// ORBIT_HOME (default ~/.orbit).
     #[arg(long, global = true, env = "ORBIT_HOME")]
@@ -72,7 +76,10 @@ fn token(paths: &Paths, file: Option<PathBuf>) -> Result<String> {
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("ORBIT_LOG").unwrap_or_else(|_| "info,tantivy=warn".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("ORBIT_LOG")
+                .unwrap_or_else(|_| "info,tantivy=warn".into()),
+        )
         .init();
     if let Err(e) = run(Opt::parse()).await {
         eprintln!("error: {e:#}");
@@ -85,10 +92,23 @@ async fn run(opt: Opt) -> Result<()> {
         Some(h) => Paths::new(h),
         None => Paths::default_home(),
     };
-    let data = opt.data_dir.clone().unwrap_or_else(|| paths.home.join("mail"));
-    match opt.cmd.unwrap_or(Cmd::Serve { listen: orbit_mail::DEFAULT_LISTEN.into(), token_file: None, allow_remote: false }) {
-        Cmd::Serve { listen, token_file, allow_remote } => {
-            let addr: std::net::SocketAddr = listen.parse().with_context(|| format!("invalid --listen {listen}"))?;
+    let data = opt
+        .data_dir
+        .clone()
+        .unwrap_or_else(|| paths.home.join("mail"));
+    match opt.cmd.unwrap_or(Cmd::Serve {
+        listen: orbit_mail::DEFAULT_LISTEN.into(),
+        token_file: None,
+        allow_remote: false,
+    }) {
+        Cmd::Serve {
+            listen,
+            token_file,
+            allow_remote,
+        } => {
+            let addr: std::net::SocketAddr = listen
+                .parse()
+                .with_context(|| format!("invalid --listen {listen}"))?;
             if !addr.ip().is_loopback() && !allow_remote {
                 bail!("refusing to listen on {addr}: the API is meant for the local agent (pass --allow-remote to override)");
             }
@@ -96,17 +116,28 @@ async fn run(opt: Opt) -> Result<()> {
             let svc = Service::open(&data)?;
             svc.spawn_commit_loop();
             // Semantic search through the local agent's Local AI endpoint (ORBIT_MAIL_SEMANTIC=0 turns it off).
-            if std::env::var("ORBIT_MAIL_SEMANTIC").map(|v| v != "0").unwrap_or(true) {
-                let base = std::env::var("ORBIT_LLM_GATEWAY").unwrap_or_else(|_| orbit_mail::semantic::DEFAULT_GATEWAY.into());
-                svc.enable_semantic(orbit_mail::semantic::Embedder::new(&base, orbit_mail::semantic::TokenSource::Secrets(paths.secrets_toml())));
+            if std::env::var("ORBIT_MAIL_SEMANTIC")
+                .map(|v| v != "0")
+                .unwrap_or(true)
+            {
+                let base = std::env::var("ORBIT_LLM_GATEWAY")
+                    .unwrap_or_else(|_| orbit_mail::semantic::DEFAULT_GATEWAY.into());
+                svc.enable_semantic(orbit_mail::semantic::Embedder::new(
+                    &base,
+                    orbit_mail::semantic::TokenSource::Secrets(paths.secrets_toml()),
+                ));
             }
             let app = orbit_mail::api::router(svc.clone(), token);
-            let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("binding {addr}"))?;
+            let listener = tokio::net::TcpListener::bind(addr)
+                .await
+                .with_context(|| format!("binding {addr}"))?;
             tracing::info!(%addr, data = %data.display(), "orbit-mail listening; waiting for the mail adapter to push accounts");
             let shutdown = async {
                 #[cfg(unix)]
                 {
-                    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+                    let mut term =
+                        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                            .expect("signal handler");
                     tokio::select! {
                         _ = tokio::signal::ctrl_c() => {}
                         _ = term.recv() => {}
@@ -115,7 +146,9 @@ async fn run(opt: Opt) -> Result<()> {
                 #[cfg(not(unix))]
                 let _ = tokio::signal::ctrl_c().await;
             };
-            axum::serve(listener, app).with_graceful_shutdown(shutdown).await?;
+            axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown)
+                .await?;
             tracing::info!("shutting down: committing the index");
             svc.shutdown().await;
         }
@@ -124,7 +157,10 @@ async fn run(opt: Opt) -> Result<()> {
             let t = std::time::Instant::now();
             let s = svc.clone();
             let n = tokio::task::spawn_blocking(move || s.reindex()).await??;
-            println!("reindexed {n} messages in {:.1}s", t.elapsed().as_secs_f64());
+            println!(
+                "reindexed {n} messages in {:.1}s",
+                t.elapsed().as_secs_f64()
+            );
         }
         Cmd::Stats => {
             let svc = Service::open_readonly(&data)?;

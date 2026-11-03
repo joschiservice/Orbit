@@ -29,7 +29,10 @@ pub const PAPERLESS: &str = "paperless";
 pub const ZETTELROBBE: &str = "zettelrobbe";
 const PAPERLESS_PORT: u16 = 8000;
 const ZETTELROBBE_PORT: u16 = 3000;
-const PAPERLESS_IMAGES: &[&str] = &["ghcr.io/paperless-ngx/paperless-ngx:latest", "docker.io/library/redis:8"];
+const PAPERLESS_IMAGES: &[&str] = &[
+    "ghcr.io/paperless-ngx/paperless-ngx:latest",
+    "docker.io/library/redis:8",
+];
 const ZETTELROBBE_IMAGES: &[&str] = &["docker.io/admonstrator/zettelrobbe:latest"];
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -57,7 +60,9 @@ pub(crate) fn env_file(vars: &[(&str, String)]) -> Result<String> {
     let mut out = String::new();
     for (k, v) in vars {
         if v.contains('\'') || v.contains('\n') {
-            return Err(OrbitError::invalid(format!("{k} can't contain quotes or line breaks")));
+            return Err(OrbitError::invalid(format!(
+                "{k} can't contain quotes or line breaks"
+            )));
         }
         out.push_str(&format!("{k}='{v}'\n"));
     }
@@ -79,7 +84,10 @@ pub(crate) fn port_bindings(advertised_host: &str, port: u16) -> Vec<String> {
 }
 
 fn yaml_list(items: &[String], indent: &str) -> String {
-    items.iter().map(|i| format!("{indent}- \"{i}\"\n")).collect()
+    items
+        .iter()
+        .map(|i| format!("{indent}- \"{i}\"\n"))
+        .collect()
 }
 
 pub(crate) fn paperless_compose(ports: &[String]) -> String {
@@ -155,7 +163,11 @@ async fn check_docker(run: &Run) -> Result<()> {
     })?;
     sh("docker", &["compose", "version"], Duration::from_secs(15))
         .await
-        .map_err(|_| OrbitError::unavailable("`docker compose` isn't available; install the Docker Compose plugin"))?;
+        .map_err(|_| {
+            OrbitError::unavailable(
+                "`docker compose` isn't available; install the Docker Compose plugin",
+            )
+        })?;
     run.done("docker", format!("Docker {v}"));
     Ok(())
 }
@@ -182,20 +194,45 @@ async fn pull(run: &Run, images: &[&str]) -> Result<()> {
         run.core
             .services
             .pull_image(image, |done, total| {
-                let f = if total > 0 { done as f64 / total as f64 } else { 0.0 };
-                run.progress("pull", (i as f64 + f) / n as f64, format!("{short}: {}", crate::apps::of_bytes(done, total)));
+                let f = if total > 0 {
+                    done as f64 / total as f64
+                } else {
+                    0.0
+                };
+                run.progress(
+                    "pull",
+                    (i as f64 + f) / n as f64,
+                    format!("{short}: {}", crate::apps::of_bytes(done, total)),
+                );
             })
             .await
             .map_err(|e| OrbitError::unavailable(format!("pulling {image}: {e:#}")))?;
     }
-    run.done("pull", format!("{n} image{}", if n == 1 { "" } else { "s" }));
+    run.done(
+        "pull",
+        format!("{n} image{}", if n == 1 { "" } else { "s" }),
+    );
     Ok(())
 }
 
 async fn up(run: &Run, file: &Path, project: &str) -> Result<()> {
     run.begin("start", "");
     let f = file.display().to_string();
-    sh("docker", &["compose", "-p", project, "-f", &f, "up", "-d", "--remove-orphans"], Duration::from_secs(900)).await?;
+    sh(
+        "docker",
+        &[
+            "compose",
+            "-p",
+            project,
+            "-f",
+            &f,
+            "up",
+            "-d",
+            "--remove-orphans",
+        ],
+        Duration::from_secs(900),
+    )
+    .await?;
     run.done("start", format!("Compose project {project}"));
     Ok(())
 }
@@ -220,11 +257,23 @@ async fn wait_http(run: &Run, step: &str, url: &str, timeout: Duration, what: &s
 }
 
 /// Service for compose app `app` (`main` = its main compose service), with `(description, icon)`.
-fn compose_spec(core: &Core, app: &str, file: &Path, main: &str, port: u16, adapter: &str, (description, icon): (&str, &str)) -> ServiceSpec {
+fn compose_spec(
+    core: &Core,
+    app: &str,
+    file: &Path,
+    main: &str,
+    port: u16,
+    adapter: &str,
+    (description, icon): (&str, &str),
+) -> ServiceSpec {
     ServiceSpec {
         name: app.into(),
         node: core.node_name.clone(),
-        runtime: Runtime::Compose { file: file.display().to_string(), project: project(app), main: main.into() },
+        runtime: Runtime::Compose {
+            file: file.display().to_string(),
+            project: project(app),
+            main: main.into(),
+        },
         desired: Desired::Running,
         web_ui: format!("http://{{host}}:{port}"),
         adapter: adapter.into(),
@@ -240,9 +289,15 @@ const PAPERLESS_BUILTIN_OCR: &[&str] = &["eng", "deu", "fra", "ita", "spa"];
 /// `deu+eng` (also `deu, eng` or `deu eng`) → `["deu", "eng"]`; empty → `["eng"]`.
 fn ocr_languages(s: &str) -> Result<Vec<String>> {
     let mut out: Vec<String> = vec![];
-    for code in s.split(['+', ',', ' ']).map(str::trim).filter(|c| !c.is_empty()) {
+    for code in s
+        .split(['+', ',', ' '])
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+    {
         if !code.chars().all(|c| c.is_ascii_lowercase() || c == '_') || code.len() > 12 {
-            return Err(OrbitError::invalid(format!("{code:?} is not a Tesseract language code (like deu or chi_sim)")));
+            return Err(OrbitError::invalid(format!(
+                "{code:?} is not a Tesseract language code (like deu or chi_sim)"
+            )));
         }
         if !out.iter().any(|c| c == code) {
             out.push(code.to_string());
@@ -262,7 +317,12 @@ fn host_time_zone() -> String {
     }
     std::fs::read_link("/etc/localtime")
         .ok()
-        .and_then(|p| p.to_string_lossy().split("zoneinfo/").nth(1).map(String::from))
+        .and_then(|p| {
+            p.to_string_lossy()
+                .split("zoneinfo/")
+                .nth(1)
+                .map(String::from)
+        })
         .unwrap_or_else(|| "UTC".into())
 }
 
@@ -276,17 +336,40 @@ fn random_hex(bytes: usize) -> String {
 // ---------------------------------------------------------------- Paperless-ngx
 
 pub(crate) fn install_paperless(core: &Arc<Core>, p: PaperlessInput) -> Result<Job> {
-    if core.config.snapshot().adapters.values().any(|a| a.kind == "paperless") {
-        return Err(OrbitError::invalid("Paperless-ngx is already set up in this Orbit"));
+    if core
+        .config
+        .snapshot()
+        .adapters
+        .values()
+        .any(|a| a.kind == "paperless")
+    {
+        return Err(OrbitError::invalid(
+            "Paperless-ngx is already set up in this Orbit",
+        ));
     }
-    let username = if p.username.trim().is_empty() { "admin".to_string() } else { p.username.trim().to_string() };
-    if !username.chars().all(|c| c.is_ascii_alphanumeric() || "._-@+".contains(c)) {
-        return Err(OrbitError::invalid("the user name may only use letters, digits and . _ - @ +"));
+    let username = if p.username.trim().is_empty() {
+        "admin".to_string()
+    } else {
+        p.username.trim().to_string()
+    };
+    if !username
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._-@+".contains(c))
+    {
+        return Err(OrbitError::invalid(
+            "the user name may only use letters, digits and . _ - @ +",
+        ));
     }
     if p.password.chars().count() < 8 {
-        return Err(OrbitError::invalid("choose a password with at least 8 characters"));
+        return Err(OrbitError::invalid(
+            "choose a password with at least 8 characters",
+        ));
     }
-    let tz = if p.time_zone.trim().is_empty() { host_time_zone() } else { p.time_zone.trim().to_string() };
+    let tz = if p.time_zone.trim().is_empty() {
+        host_time_zone()
+    } else {
+        p.time_zone.trim().to_string()
+    };
     let ocr = ocr_languages(&p.ocr_language)?;
     let host = core.host();
     let mut vars = vec![
@@ -297,7 +380,11 @@ pub(crate) fn install_paperless(core: &Arc<Core>, p: PaperlessInput) -> Result<J
         ("PAPERLESS_OCR_LANGUAGE", ocr.join("+")),
     ];
     // The image ships only a few languages; the rest are installed when the container starts.
-    let extra: Vec<String> = ocr.iter().filter(|l| !PAPERLESS_BUILTIN_OCR.contains(&l.as_str())).map(|l| l.replace('_', "-")).collect();
+    let extra: Vec<String> = ocr
+        .iter()
+        .filter(|l| !PAPERLESS_BUILTIN_OCR.contains(&l.as_str()))
+        .map(|l| l.replace('_', "-"))
+        .collect();
     if !extra.is_empty() {
         vars.push(("PAPERLESS_OCR_LANGUAGES", extra.join(" ")));
     }
@@ -319,41 +406,76 @@ pub(crate) fn install_paperless(core: &Arc<Core>, p: PaperlessInput) -> Result<J
         ("token", "Create an API token".to_string()),
         ("register", "Register Paperless-ngx".to_string()),
     ];
-    start(core, PAPERLESS, "Installing Paperless-ngx".into(), steps, move |run| async move {
-        check_docker(&run).await?;
-        let file = write_files(&run, PAPERLESS, &compose, &env)?;
-        pull(&run, PAPERLESS_IMAGES).await?;
-        up(&run, &file, &project(PAPERLESS)).await?;
-        let base = format!("http://127.0.0.1:{PAPERLESS_PORT}");
-        wait_http(&run, "health", &format!("{base}/api/"), Duration::from_secs(600), "Paperless-ngx").await?;
+    start(
+        core,
+        PAPERLESS,
+        "Installing Paperless-ngx".into(),
+        steps,
+        move |run| async move {
+            check_docker(&run).await?;
+            let file = write_files(&run, PAPERLESS, &compose, &env)?;
+            pull(&run, PAPERLESS_IMAGES).await?;
+            up(&run, &file, &project(PAPERLESS)).await?;
+            let base = format!("http://127.0.0.1:{PAPERLESS_PORT}");
+            wait_http(
+                &run,
+                "health",
+                &format!("{base}/api/"),
+                Duration::from_secs(600),
+                "Paperless-ngx",
+            )
+            .await?;
 
-        run.begin("token", "");
-        let token = fetch_paperless_token(&base, &username, &p.password).await?;
-        let core = run.core.clone();
-        let path_s = core.paths.secrets_toml();
-        let mut secrets = Secrets::load(&path_s)?;
-        secrets.insert("paperless_token", token);
-        secrets.save(&path_s)?;
-        run.done("token", "Stored as secret `paperless_token`");
+            run.begin("token", "");
+            let token = fetch_paperless_token(&base, &username, &p.password).await?;
+            let core = run.core.clone();
+            let path_s = core.paths.secrets_toml();
+            let mut secrets = Secrets::load(&path_s)?;
+            secrets.insert("paperless_token", token);
+            secrets.save(&path_s)?;
+            run.done("token", "Stored as secret `paperless_token`");
 
-        run.begin("register", "");
-        let spec = compose_spec(&core, PAPERLESS, &file, "webserver", PAPERLESS_PORT, PAPERLESS, ("Paperless-ngx document archive", "doc.text.magnifyingglass"));
-        let mut settings = json!({ "base_url": base, "token_secret": "paperless_token" });
-        if !host.is_empty() {
-            settings["public_url"] = json!(format!("http://{host}:{PAPERLESS_PORT}"));
-        }
-        let ac = AdapterConfig { kind: "paperless".into(), service: PAPERLESS.into(), node: core.node_name.clone(), settings };
-        edit(
-            &core,
-            vec![
-                EditOp::Set { path: path(&["services", PAPERLESS]), value: serde_json::to_value(&spec)? },
-                EditOp::Set { path: path(&["adapters", PAPERLESS]), value: serde_json::to_value(&ac)? },
-            ],
-            format!("install Paperless-ngx on {}", core.node_name),
-        )?;
-        run.done("register", "Service and adapter `paperless`");
-        Ok(format!("Sign in at http://{}:{PAPERLESS_PORT} as {username}", if host.is_empty() { "127.0.0.1" } else { &host }))
-    })
+            run.begin("register", "");
+            let spec = compose_spec(
+                &core,
+                PAPERLESS,
+                &file,
+                "webserver",
+                PAPERLESS_PORT,
+                PAPERLESS,
+                ("Paperless-ngx document archive", "doc.text.magnifyingglass"),
+            );
+            let mut settings = json!({ "base_url": base, "token_secret": "paperless_token" });
+            if !host.is_empty() {
+                settings["public_url"] = json!(format!("http://{host}:{PAPERLESS_PORT}"));
+            }
+            let ac = AdapterConfig {
+                kind: "paperless".into(),
+                service: PAPERLESS.into(),
+                node: core.node_name.clone(),
+                settings,
+            };
+            edit(
+                &core,
+                vec![
+                    EditOp::Set {
+                        path: path(&["services", PAPERLESS]),
+                        value: serde_json::to_value(&spec)?,
+                    },
+                    EditOp::Set {
+                        path: path(&["adapters", PAPERLESS]),
+                        value: serde_json::to_value(&ac)?,
+                    },
+                ],
+                format!("install Paperless-ngx on {}", core.node_name),
+            )?;
+            run.done("register", "Service and adapter `paperless`");
+            Ok(format!(
+                "Sign in at http://{}:{PAPERLESS_PORT} as {username}",
+                if host.is_empty() { "127.0.0.1" } else { &host }
+            ))
+        },
+    )
 }
 
 /// `POST /api/token/` (retried: the admin account is created while the server starts).
@@ -361,7 +483,12 @@ async fn fetch_paperless_token(base: &str, user: &str, password: &str) -> Result
     let c = crate::apps::http(Duration::from_secs(20));
     let mut last = String::new();
     for _ in 0..30 {
-        match c.post(format!("{base}/api/token/")).json(&json!({ "username": user, "password": password })).send().await {
+        match c
+            .post(format!("{base}/api/token/"))
+            .json(&json!({ "username": user, "password": password }))
+            .send()
+            .await
+        {
             Ok(r) if r.status().is_success() => {
                 let v: Value = r.json().await.unwrap_or_default();
                 if let Some(t) = v["token"].as_str().filter(|t| !t.is_empty()) {
@@ -369,12 +496,25 @@ async fn fetch_paperless_token(base: &str, user: &str, password: &str) -> Result
                 }
                 last = "no token in the response".into();
             }
-            Ok(r) => last = format!("{} {}", r.status(), r.text().await.unwrap_or_default().chars().take(200).collect::<String>()),
+            Ok(r) => {
+                last = format!(
+                    "{} {}",
+                    r.status(),
+                    r.text()
+                        .await
+                        .unwrap_or_default()
+                        .chars()
+                        .take(200)
+                        .collect::<String>()
+                )
+            }
             Err(e) => last = e.to_string(),
         }
         tokio::time::sleep(Duration::from_secs(4)).await;
     }
-    Err(OrbitError::unavailable(format!("Paperless-ngx didn't issue an API token: {last}")))
+    Err(OrbitError::unavailable(format!(
+        "Paperless-ngx didn't issue an API token: {last}"
+    )))
 }
 
 // ---------------------------------------------------------------- Zettelrobbe
@@ -386,20 +526,33 @@ pub(crate) fn install_zettelrobbe(core: &Arc<Core>) -> Result<Job> {
         .values()
         .find(|a| a.kind == "paperless")
         .cloned()
-        .ok_or_else(|| OrbitError::not_found("Zettelrobbe needs Paperless-ngx: install it first"))?;
+        .ok_or_else(|| {
+            OrbitError::not_found("Zettelrobbe needs Paperless-ngx: install it first")
+        })?;
     let paperless_node = if pac.node.is_empty() {
-        cfg.services.get(&pac.service).map(|s| s.node.clone()).unwrap_or_default()
+        cfg.services
+            .get(&pac.service)
+            .map(|s| s.node.clone())
+            .unwrap_or_default()
     } else {
         pac.node.clone()
     };
     if paperless_node != core.node_name {
-        return Err(OrbitError::invalid(format!("Zettelrobbe runs next to Paperless-ngx, on {paperless_node}")));
+        return Err(OrbitError::invalid(format!(
+            "Zettelrobbe runs next to Paperless-ngx, on {paperless_node}"
+        )));
     }
-    let token_secret = pac.settings["token_secret"].as_str().unwrap_or("paperless_token").to_string();
+    let token_secret = pac.settings["token_secret"]
+        .as_str()
+        .unwrap_or("paperless_token")
+        .to_string();
     let secrets = Secrets::load(&core.paths.secrets_toml())?;
-    let paperless_token = secrets
-        .get_or_env(&token_secret)
-        .ok_or_else(|| OrbitError::not_found(format!("no Paperless API token on {} (secret `{token_secret}`)", core.node_name)))?;
+    let paperless_token = secrets.get_or_env(&token_secret).ok_or_else(|| {
+        OrbitError::not_found(format!(
+            "no Paperless API token on {} (secret `{token_secret}`)",
+            core.node_name
+        ))
+    })?;
     // Orbit's Paperless: share its compose network. Otherwise reach the adapter's URL
     // from inside the container.
     let orbit_paperless = matches!(
@@ -409,7 +562,11 @@ pub(crate) fn install_zettelrobbe(core: &Arc<Core>) -> Result<Job> {
     let paperless_url = if orbit_paperless {
         format!("http://webserver:{PAPERLESS_PORT}")
     } else {
-        container_url(pac.settings["base_url"].as_str().unwrap_or("http://127.0.0.1:8000"))
+        container_url(
+            pac.settings["base_url"]
+                .as_str()
+                .unwrap_or("http://127.0.0.1:8000"),
+        )
     };
     let mut vars = vec![
         ("PAPERLESS_API_URL", paperless_url),
@@ -418,12 +575,19 @@ pub(crate) fn install_zettelrobbe(core: &Arc<Core>) -> Result<Job> {
         ("COOKIE_SECURE_MODE", "never".into()),
         ("ALLOW_REMOTE_SETUP", "yes".into()),
     ];
-    let local_ai = cfg.adapters.values().any(|a| a.kind == "lmstudio" || a.kind == "ollama");
+    let local_ai = cfg
+        .adapters
+        .values()
+        .any(|a| a.kind == "lmstudio" || a.kind == "ollama");
     if local_ai {
-        let token = llm_gateway::ensure_token(&core.paths).map_err(|e| OrbitError::internal(format!("{e:#}")))?;
+        let token = llm_gateway::ensure_token(&core.paths)
+            .map_err(|e| OrbitError::internal(format!("{e:#}")))?;
         vars.extend([
             ("AI_PROVIDER", "custom".to_string()),
-            ("CUSTOM_BASE_URL", format!("http://host.docker.internal:{}/v1", llm_gateway::PORT)),
+            (
+                "CUSTOM_BASE_URL",
+                format!("http://host.docker.internal:{}/v1", llm_gateway::PORT),
+            ),
             ("CUSTOM_API_KEY", token),
             ("CUSTOM_MODEL", "quick".into()),
         ]);
@@ -439,24 +603,60 @@ pub(crate) fn install_zettelrobbe(core: &Arc<Core>) -> Result<Job> {
         ("health", "Wait for Zettelrobbe".to_string()),
         ("register", "Register Zettelrobbe".to_string()),
     ];
-    start(core, ZETTELROBBE, "Installing Zettelrobbe".into(), steps, move |run| async move {
-        check_docker(&run).await?;
-        let file = write_files(&run, ZETTELROBBE, &compose, &env)?;
-        pull(&run, ZETTELROBBE_IMAGES).await?;
-        up(&run, &file, &project(ZETTELROBBE)).await?;
-        wait_http(&run, "health", &format!("http://127.0.0.1:{ZETTELROBBE_PORT}/"), Duration::from_secs(240), "Zettelrobbe").await?;
-        run.begin("register", "");
-        let core = run.core.clone();
-        let spec = compose_spec(&core, ZETTELROBBE, &file, "zettelrobbe", ZETTELROBBE_PORT, "", ("Zettelrobbe: AI tagging and OCR for Paperless-ngx", "wand.and.stars"));
-        edit(&core, vec![EditOp::Set { path: path(&["services", ZETTELROBBE]), value: serde_json::to_value(&spec)? }], format!("install Zettelrobbe on {}", core.node_name))?;
-        run.done("register", "Service `zettelrobbe`");
-        let at = format!("http://{}:{ZETTELROBBE_PORT}", if host.is_empty() { "127.0.0.1" } else { &host });
-        Ok(if local_ai {
-            format!("Finish the setup at {at}. Paperless-ngx and Local AI are already connected.")
-        } else {
-            format!("Finish the setup at {at} and choose an AI provider there (Local AI isn't installed).")
-        })
-    })
+    start(
+        core,
+        ZETTELROBBE,
+        "Installing Zettelrobbe".into(),
+        steps,
+        move |run| async move {
+            check_docker(&run).await?;
+            let file = write_files(&run, ZETTELROBBE, &compose, &env)?;
+            pull(&run, ZETTELROBBE_IMAGES).await?;
+            up(&run, &file, &project(ZETTELROBBE)).await?;
+            wait_http(
+                &run,
+                "health",
+                &format!("http://127.0.0.1:{ZETTELROBBE_PORT}/"),
+                Duration::from_secs(240),
+                "Zettelrobbe",
+            )
+            .await?;
+            run.begin("register", "");
+            let core = run.core.clone();
+            let spec = compose_spec(
+                &core,
+                ZETTELROBBE,
+                &file,
+                "zettelrobbe",
+                ZETTELROBBE_PORT,
+                "",
+                (
+                    "Zettelrobbe: AI tagging and OCR for Paperless-ngx",
+                    "wand.and.stars",
+                ),
+            );
+            edit(
+                &core,
+                vec![EditOp::Set {
+                    path: path(&["services", ZETTELROBBE]),
+                    value: serde_json::to_value(&spec)?,
+                }],
+                format!("install Zettelrobbe on {}", core.node_name),
+            )?;
+            run.done("register", "Service `zettelrobbe`");
+            let at = format!(
+                "http://{}:{ZETTELROBBE_PORT}",
+                if host.is_empty() { "127.0.0.1" } else { &host }
+            );
+            Ok(if local_ai {
+                format!(
+                    "Finish the setup at {at}. Paperless-ngx and Local AI are already connected."
+                )
+            } else {
+                format!("Finish the setup at {at} and choose an AI provider there (Local AI isn't installed).")
+            })
+        },
+    )
 }
 
 fn project_name(app: &str) -> String {
@@ -465,14 +665,20 @@ fn project_name(app: &str) -> String {
 
 /// A URL the agent uses (127.0.0.1) as seen from a container.
 pub(crate) fn container_url(url: &str) -> String {
-    url.replace("://127.0.0.1", "://host.docker.internal").replace("://localhost", "://host.docker.internal")
+    url.replace("://127.0.0.1", "://host.docker.internal")
+        .replace("://localhost", "://host.docker.internal")
 }
 
 /// `docker compose down` for an Orbit compose app (volumes stay).
 pub(crate) async fn down(runtime: &Runtime) -> Result<()> {
     if let Runtime::Compose { file, project, .. } = runtime {
         if project.starts_with("orbit-") {
-            sh("docker", &["compose", "-p", project, "-f", file, "down"], Duration::from_secs(180)).await?;
+            sh(
+                "docker",
+                &["compose", "-p", project, "-f", file, "down"],
+                Duration::from_secs(180),
+            )
+            .await?;
         }
     }
     Ok(())
@@ -485,7 +691,10 @@ mod tests {
     #[test]
     fn ocr_language_lists() {
         assert_eq!(ocr_languages("deu+eng").unwrap(), ["deu", "eng"]);
-        assert_eq!(ocr_languages(" chi_sim, deu eng+deu").unwrap(), ["chi_sim", "deu", "eng"]);
+        assert_eq!(
+            ocr_languages(" chi_sim, deu eng+deu").unwrap(),
+            ["chi_sim", "deu", "eng"]
+        );
         assert_eq!(ocr_languages("").unwrap(), ["eng"]);
         assert!(ocr_languages("deu;rm -rf").is_err());
         assert!(ocr_languages("DEU").is_err());
@@ -495,8 +704,14 @@ mod tests {
     fn compose_files() {
         let ports = port_bindings("100.64.0.2", 8000);
         assert_eq!(ports, vec!["127.0.0.1:8000:8000", "100.64.0.2:8000:8000"]);
-        assert_eq!(port_bindings("127.0.0.1", 3000), vec!["127.0.0.1:3000:3000"]);
-        assert_eq!(port_bindings("mac.tailnet.ts.net", 3000), vec!["127.0.0.1:3000:3000"]);
+        assert_eq!(
+            port_bindings("127.0.0.1", 3000),
+            vec!["127.0.0.1:3000:3000"]
+        );
+        assert_eq!(
+            port_bindings("mac.tailnet.ts.net", 3000),
+            vec!["127.0.0.1:3000:3000"]
+        );
         let p = paperless_compose(&ports);
         assert!(p.contains("name: orbit-paperless"));
         assert!(p.contains("      - \"100.64.0.2:8000:8000\"\n"));
@@ -512,7 +727,9 @@ mod tests {
     fn env_files_quote_and_reject() {
         assert_eq!(env_file(&[("A", "x y$z".into())]).unwrap(), "A='x y$z'\n");
         assert!(env_file(&[("A", "it's".into())]).is_err());
-        assert_eq!(container_url("http://127.0.0.1:8000"), "http://host.docker.internal:8000");
+        assert_eq!(
+            container_url("http://127.0.0.1:8000"),
+            "http://host.docker.internal:8000"
+        );
     }
 }
-

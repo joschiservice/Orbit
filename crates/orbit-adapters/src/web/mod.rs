@@ -16,7 +16,10 @@ pub mod robots;
 
 use crate::common::{self, intent, map_reqwest, map_status, parse_input, truncate_chars};
 use async_trait::async_trait;
-use orbit_core::{now_ms, Adapter, AdapterContext, AdapterFactory, IntentCtx, IntentDef, OrbitError, Permission, Result};
+use orbit_core::{
+    now_ms, Adapter, AdapterContext, AdapterFactory, IntentCtx, IntentDef, OrbitError, Permission,
+    Result,
+};
 use robots::Robots;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -36,8 +39,12 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 pub struct WebFactory;
 
 impl AdapterFactory for WebFactory {
-    fn kind(&self) -> &str { KIND }
-    fn build(&self, ctx: AdapterContext) -> anyhow::Result<Arc<dyn Adapter>> { Ok(Arc::new(WebAdapter::new(ctx)?)) }
+    fn kind(&self) -> &str {
+        KIND
+    }
+    fn build(&self, ctx: AdapterContext) -> anyhow::Result<Arc<dyn Adapter>> {
+        Ok(Arc::new(WebAdapter::new(ctx)?))
+    }
 }
 
 /// Persisted per-URL cache entry.
@@ -67,16 +74,26 @@ pub struct WebAdapter {
 
 /// sha256 hex of the normalized text (lowercased, whitespace collapsed).
 pub fn content_hash(text: &str) -> String {
-    let norm = text.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    let norm = text
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     hex::encode(sha2::Sha256::digest(norm.as_bytes()))
 }
 
 impl WebAdapter {
     pub fn new(ctx: AdapterContext) -> anyhow::Result<Self> {
         let s = &ctx.config.settings;
-        let min_interval = Duration::from_secs(common::settings_u64(s, "min_interval_secs").unwrap_or(900));
-        let user_agent = common::settings_str(s, "user_agent").unwrap_or_else(|| DEFAULT_USER_AGENT.into());
-        let agent_token = user_agent.split(['/', ' ']).next().unwrap_or("OrbitBot").to_string();
+        let min_interval =
+            Duration::from_secs(common::settings_u64(s, "min_interval_secs").unwrap_or(900));
+        let user_agent =
+            common::settings_str(s, "user_agent").unwrap_or_else(|| DEFAULT_USER_AGENT.into());
+        let agent_token = user_agent
+            .split(['/', ' '])
+            .next()
+            .unwrap_or("OrbitBot")
+            .to_string();
         let http = reqwest::Client::builder()
             .user_agent(user_agent.clone())
             .redirect(reqwest::redirect::Policy::limited(5))
@@ -94,11 +111,17 @@ impl WebAdapter {
         })
     }
 
-    pub fn user_agent(&self) -> &str { &self.user_agent }
+    pub fn user_agent(&self) -> &str {
+        &self.user_agent
+    }
 
-    fn kv_namespace(&self) -> String { format!("web:{}", self.ctx.id) }
+    fn kv_namespace(&self) -> String {
+        format!("web:{}", self.ctx.id)
+    }
 
-    fn cache_key(url: &str) -> String { hex::encode(sha2::Sha256::digest(url.as_bytes())) }
+    fn cache_key(url: &str) -> String {
+        hex::encode(sha2::Sha256::digest(url.as_bytes()))
+    }
 
     async fn robots_for(&self, url: &url::Url) -> Result<Arc<Robots>> {
         let origin = url.origin().ascii_serialization();
@@ -113,7 +136,10 @@ impl WebAdapter {
             Ok(resp) => {
                 let st = resp.status();
                 if st.is_success() {
-                    let body = read_capped(resp, 512 * 1024).await.map(|(b, _)| b).unwrap_or_default();
+                    let body = read_capped(resp, 512 * 1024)
+                        .await
+                        .map(|(b, _)| b)
+                        .unwrap_or_default();
                     (Robots::parse(&String::from_utf8_lossy(&body)), ROBOTS_TTL)
                 } else if st.is_server_error() {
                     (Robots::disallow_all(), ROBOTS_ERROR_TTL)
@@ -123,7 +149,10 @@ impl WebAdapter {
             }
         };
         let robots = Arc::new(robots);
-        self.robots.lock().unwrap().insert(origin, (Instant::now(), ttl, robots.clone()));
+        self.robots
+            .lock()
+            .unwrap()
+            .insert(origin, (Instant::now(), ttl, robots.clone()));
         Ok(robots)
     }
 
@@ -134,17 +163,24 @@ impl WebAdapter {
     }
 
     pub async fn fetch(&self, raw_url: &str, selector: Option<&str>) -> Result<Value> {
-        let mut url = url::Url::parse(raw_url.trim()).map_err(|e| OrbitError::invalid(format!("web.fetch: invalid url: {e}")))?;
+        let mut url = url::Url::parse(raw_url.trim())
+            .map_err(|e| OrbitError::invalid(format!("web.fetch: invalid url: {e}")))?;
         if url.scheme() != "http" && url.scheme() != "https" {
-            return Err(OrbitError::invalid("web.fetch: only http and https URLs are supported"));
+            return Err(OrbitError::invalid(
+                "web.fetch: only http and https URLs are supported",
+            ));
         }
         if url.host_str().unwrap_or_default().is_empty() {
             return Err(OrbitError::invalid("web.fetch: url has no host"));
         }
         url.set_fragment(None);
-        let selector = selector.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+        let selector = selector
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
         if let Some(s) = &selector {
-            html::parse_selector(s).map_err(|e| OrbitError::invalid(format!("web.fetch: invalid selector: {e}")))?;
+            html::parse_selector(s)
+                .map_err(|e| OrbitError::invalid(format!("web.fetch: invalid selector: {e}")))?;
         }
         let url_s = url.to_string();
         let key = Self::cache_key(&url_s);
@@ -152,7 +188,13 @@ impl WebAdapter {
         let lock = self.lock_for(&key).await;
         let _guard = lock.lock().await;
 
-        if let Some(entry) = self.ctx.kv.get(&ns, &key).await.and_then(|v| serde_json::from_value::<CacheEntry>(v).ok()) {
+        if let Some(entry) = self
+            .ctx
+            .kv
+            .get(&ns, &key)
+            .await
+            .and_then(|v| serde_json::from_value::<CacheEntry>(v).ok())
+        {
             let age_ms = now_ms() - entry.fetched_ms;
             if age_ms >= 0 && (age_ms as u128) < self.min_interval.as_millis() {
                 tracing::debug!(url = %url_s, age_ms, "web.fetch: serving cache");
@@ -166,27 +208,44 @@ impl WebAdapter {
             None => url.path().to_string(),
         };
         if !robots.allowed(&self.agent_token, &path) {
-            return Err(OrbitError::denied(format!("web.fetch: {url_s} is disallowed by robots.txt for {}", self.agent_token)));
+            return Err(OrbitError::denied(format!(
+                "web.fetch: {url_s} is disallowed by robots.txt for {}",
+                self.agent_token
+            )));
         }
 
         let resp = self
             .http
             .get(url.clone())
-            .header("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5")
+            .header(
+                "Accept",
+                "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
+            )
             .send()
             .await
             .map_err(|e| map_reqwest("web", e))?;
         let status = resp.status();
-        let content_type =
-            resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         if !status.is_success() {
-            let body = read_capped(resp, 4096).await.map(|(b, _)| b).unwrap_or_default();
+            let body = read_capped(resp, 4096)
+                .await
+                .map(|(b, _)| b)
+                .unwrap_or_default();
             return Err(map_status("web", status, &String::from_utf8_lossy(&body)));
         }
-        let mut is_html = content_type.is_empty() || content_type.contains("html") || content_type.contains("xml");
+        let mut is_html = content_type.is_empty()
+            || content_type.contains("html")
+            || content_type.contains("xml");
         let is_text = content_type.starts_with("text/") || content_type.contains("json");
         if !is_html && !is_text {
-            return Err(OrbitError::invalid(format!("web.fetch: unsupported content type {content_type}")));
+            return Err(OrbitError::invalid(format!(
+                "web.fetch: unsupported content type {content_type}"
+            )));
         }
         let (body, truncated) = read_capped(resp, MAX_BODY_BYTES).await?;
         if truncated {
@@ -221,7 +280,10 @@ impl WebAdapter {
                 html: None,
             }
         };
-        self.ctx.kv.put(&ns, &key, serde_json::to_value(&entry)?).await;
+        self.ctx
+            .kv
+            .put(&ns, &key, serde_json::to_value(&entry)?)
+            .await;
         tracing::info!(url = %url_s, status = entry.status, chars = entry.text.len(), "web.fetch");
         output(entry, selector, false).await
     }
@@ -268,7 +330,9 @@ async fn output(entry: CacheEntry, selector: Option<String>, cached: bool) -> Re
         (Some(sel), Some(h)) => {
             let (sel, h) = (sel.clone(), h.clone());
             tokio::task::spawn_blocking(move || {
-                let s = html::parse_selector(&sel).map_err(|e| OrbitError::invalid(format!("web.fetch: invalid selector: {e}")))?;
+                let s = html::parse_selector(&sel).map_err(|e| {
+                    OrbitError::invalid(format!("web.fetch: invalid selector: {e}"))
+                })?;
                 Ok::<_, OrbitError>(html::extract(&h, Some(&s)).region.unwrap_or_default())
             })
             .await
@@ -290,7 +354,12 @@ async fn output(entry: CacheEntry, selector: Option<String>, cached: bool) -> Re
 }
 
 fn looks_like_html(body: &str) -> bool {
-    let head: String = body.trim_start().chars().take(64).collect::<String>().to_ascii_lowercase();
+    let head: String = body
+        .trim_start()
+        .chars()
+        .take(64)
+        .collect::<String>()
+        .to_ascii_lowercase();
     head.starts_with("<!doctype html") || head.starts_with("<html")
 }
 
@@ -317,9 +386,15 @@ struct FetchIn {
 
 #[async_trait]
 impl Adapter for WebAdapter {
-    fn id(&self) -> &str { &self.ctx.id }
-    fn kind(&self) -> &str { KIND }
-    fn intents(&self) -> Vec<IntentDef> { self.defs() }
+    fn id(&self) -> &str {
+        &self.ctx.id
+    }
+    fn kind(&self) -> &str {
+        KIND
+    }
+    fn intents(&self) -> Vec<IntentDef> {
+        self.defs()
+    }
 
     async fn invoke(&self, _ctx: &IntentCtx, intent: &str, input: Value) -> Result<Value> {
         match intent {
@@ -327,7 +402,9 @@ impl Adapter for WebAdapter {
                 let i: FetchIn = parse_input("web.fetch", input)?;
                 self.fetch(&i.url, i.selector.as_deref()).await
             }
-            _ => Err(OrbitError::not_found(format!("web: unknown intent {intent}"))),
+            _ => Err(OrbitError::not_found(format!(
+                "web: unknown intent {intent}"
+            ))),
         }
     }
 }

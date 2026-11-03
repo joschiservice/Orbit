@@ -55,21 +55,38 @@ pub struct Embedder {
 
 impl Embedder {
     pub fn new(base: &str, token: TokenSource) -> Self {
-        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(300)).build().expect("http client");
-        Embedder { base: base.trim_end_matches('/').to_string(), token, http }
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(300))
+            .build()
+            .expect("http client");
+        Embedder {
+            base: base.trim_end_matches('/').to_string(),
+            token,
+            http,
+        }
     }
 
     fn token(&self) -> Option<String> {
         match &self.token {
             TokenSource::Fixed(t) => Some(t.clone()),
-            TokenSource::Secrets(p) => orbit_core::paths::Secrets::load(p).ok()?.get(GATEWAY_TOKEN_SECRET).map(String::from),
+            TokenSource::Secrets(p) => orbit_core::paths::Secrets::load(p)
+                .ok()?
+                .get(GATEWAY_TOKEN_SECRET)
+                .map(String::from),
         }
         .filter(|t| !t.is_empty())
     }
 
     /// Vectors for `texts` (`kind` "document" or "query") and the model that made them.
-    pub async fn embed(&self, texts: &[String], kind: &str) -> Result<(String, Vec<Vec<f32>>), EmbedError> {
-        let token = self.token().ok_or_else(|| EmbedError::Unavailable("the agent has not created its Local AI token yet".into()))?;
+    pub async fn embed(
+        &self,
+        texts: &[String],
+        kind: &str,
+    ) -> Result<(String, Vec<Vec<f32>>), EmbedError> {
+        let token = self.token().ok_or_else(|| {
+            EmbedError::Unavailable("the agent has not created its Local AI token yet".into())
+        })?;
         let resp = self
             .http
             .post(format!("{}/v1/embeddings", self.base))
@@ -77,15 +94,27 @@ impl Embedder {
             .json(&serde_json::json!({ "input": texts, "input_type": kind }))
             .send()
             .await
-            .map_err(|e| EmbedError::Unavailable(format!("the Orbit agent is not reachable: {e}")))?;
+            .map_err(|e| {
+                EmbedError::Unavailable(format!("the Orbit agent is not reachable: {e}"))
+            })?;
         let status = resp.status();
         let v: serde_json::Value = resp.json().await.unwrap_or_default();
         let msg = v["error"]["message"].as_str().unwrap_or("").to_string();
-        if status == reqwest::StatusCode::SERVICE_UNAVAILABLE || status == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(EmbedError::Unavailable(if msg.is_empty() { format!("Local AI answered {status}") } else { msg }));
+        if status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+            || status == reqwest::StatusCode::UNAUTHORIZED
+        {
+            return Err(EmbedError::Unavailable(if msg.is_empty() {
+                format!("Local AI answered {status}")
+            } else {
+                msg
+            }));
         }
         if !status.is_success() {
-            return Err(EmbedError::Failed(if msg.is_empty() { format!("embedding failed ({status})") } else { msg }));
+            return Err(EmbedError::Failed(if msg.is_empty() {
+                format!("embedding failed ({status})")
+            } else {
+                msg
+            }));
         }
         let mut rows: Vec<(usize, Vec<f32>)> = v["data"]
             .as_array()
@@ -94,16 +123,34 @@ impl Embedder {
                     .enumerate()
                     .map(|(i, d)| {
                         let idx = d["index"].as_u64().map(|x| x as usize).unwrap_or(i);
-                        (idx, d["embedding"].as_array().map(|e| e.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect()).unwrap_or_default())
+                        (
+                            idx,
+                            d["embedding"]
+                                .as_array()
+                                .map(|e| {
+                                    e.iter()
+                                        .filter_map(|x| x.as_f64())
+                                        .map(|x| x as f32)
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
+                        )
                     })
                     .collect()
             })
             .unwrap_or_default();
         rows.sort_by_key(|r| r.0);
         if rows.len() != texts.len() || rows.iter().any(|r| r.1.is_empty()) {
-            return Err(EmbedError::Failed(format!("got {} vectors for {} texts", rows.len(), texts.len())));
+            return Err(EmbedError::Failed(format!(
+                "got {} vectors for {} texts",
+                rows.len(),
+                texts.len()
+            )));
         }
-        Ok((v["model"].as_str().unwrap_or("").to_string(), rows.into_iter().map(|r| r.1).collect()))
+        Ok((
+            v["model"].as_str().unwrap_or("").to_string(),
+            rows.into_iter().map(|r| r.1).collect(),
+        ))
     }
 }
 
@@ -121,7 +168,12 @@ pub fn quantize(v: &[f32]) -> (f32, Vec<i8>) {
     let n = normalize(v);
     let max = n.iter().fold(0f32, |m, x| m.max(x.abs())).max(1e-12);
     let scale = max / 127.0;
-    (scale, n.iter().map(|x| (x / scale).round().clamp(-127.0, 127.0) as i8).collect())
+    (
+        scale,
+        n.iter()
+            .map(|x| (x / scale).round().clamp(-127.0, 127.0) as i8)
+            .collect(),
+    )
 }
 
 /// One message's chunk vectors: `(scale, int8 vector)` each.
@@ -139,10 +191,19 @@ pub struct VecIndex {
 }
 
 impl VecIndex {
-    pub fn new(model: &str) -> Self { VecIndex { model: model.into(), ..Default::default() } }
+    pub fn new(model: &str) -> Self {
+        VecIndex {
+            model: model.into(),
+            ..Default::default()
+        }
+    }
 
-    pub fn chunks(&self) -> usize { self.owners.len() }
-    pub fn messages(&self) -> usize { self.messages.len() }
+    pub fn chunks(&self) -> usize {
+        self.owners.len()
+    }
+    pub fn messages(&self) -> usize {
+        self.messages.len()
+    }
 
     /// Add a message's chunks (replacing earlier ones).
     pub fn insert(&mut self, message: &str, chunks: &[(f32, Vec<i8>)]) {
@@ -199,13 +260,15 @@ impl VecIndex {
         let mut best: HashMap<&Arc<str>, f32> = HashMap::new();
         for (i, owner) in self.owners.iter().enumerate() {
             let row = &self.data[i * self.dims..(i + 1) * self.dims];
-            let dot: f32 = row.iter().zip(&q).map(|(a, b)| *a as f32 * b).sum::<f32>() * self.scales[i];
+            let dot: f32 =
+                row.iter().zip(&q).map(|(a, b)| *a as f32 * b).sum::<f32>() * self.scales[i];
             let e = best.entry(owner).or_insert(f32::MIN);
             if dot > *e {
                 *e = dot;
             }
         }
-        let mut out: Vec<(String, f32)> = best.into_iter().map(|(m, s)| (m.to_string(), s)).collect();
+        let mut out: Vec<(String, f32)> =
+            best.into_iter().map(|(m, s)| (m.to_string(), s)).collect();
         out.sort_by(|a, b| b.1.total_cmp(&a.1));
         out
     }
@@ -218,25 +281,43 @@ impl VecIndex {
 pub const CHUNKS_VERSION: u32 = 2;
 
 /// Key under which vectors are stored: embedding model + chunker version.
-pub fn model_key(model: &str) -> String { format!("{model}@{CHUNKS_VERSION}") }
+pub fn model_key(model: &str) -> String {
+    format!("{model}@{CHUNKS_VERSION}")
+}
 
 /// Newsletter noise that only costs tokens: invisible padding, leftover entities, URLs,
 /// CSS. Returns the line without it (empty when nothing readable is left).
 fn denoise(line: &str) -> String {
     let t = line.trim();
     // CSS from <style> blocks and inline style dumps.
-    if t.starts_with('@') || t.ends_with('{') || t == "}" || (t.contains('{') && t.contains('}') && t.contains(':')) || t.contains("!important") {
+    if t.starts_with('@')
+        || t.ends_with('{')
+        || t == "}"
+        || (t.contains('{') && t.contains('}') && t.contains(':'))
+        || t.contains("!important")
+    {
         return String::new();
     }
     let mut s = t.to_string();
-    for (ent, rep) in [("&zwnj;", ""), ("&nbsp;", " "), ("&amp;", "&"), ("&quot;", "\""), ("&#39;", "'"), ("&lt;", "<"), ("&gt;", ">")] {
+    for (ent, rep) in [
+        ("&zwnj;", ""),
+        ("&nbsp;", " "),
+        ("&amp;", "&"),
+        ("&quot;", "\""),
+        ("&#39;", "'"),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+    ] {
         s = s.replace(ent, rep);
     }
     let words: Vec<&str> = s
         .split_whitespace()
         .filter(|w| {
             let w = w.trim_matches(|c: char| "()<>[]\"'".contains(c));
-            !(w.starts_with("http://") || w.starts_with("https://") || w.starts_with("www.") || w.starts_with("mailto:"))
+            !(w.starts_with("http://")
+                || w.starts_with("https://")
+                || w.starts_with("www.")
+                || w.starts_with("mailto:"))
         })
         .collect();
     words
@@ -268,7 +349,11 @@ pub fn clean_body(body: &str) -> String {
         }
         let clean = denoise(t);
         // Lines of pure noise (or punctuation left from it) are dropped like blank ones.
-        let clean = if clean.chars().any(|c| c.is_alphanumeric()) { clean } else { String::new() };
+        let clean = if clean.chars().any(|c| c.is_alphanumeric()) {
+            clean
+        } else {
+            String::new()
+        };
         if clean.is_empty() && out.last().is_none_or(|l| l.is_empty()) {
             continue;
         }
@@ -280,8 +365,14 @@ pub fn clean_body(body: &str) -> String {
 /// Texts to embed for a message: a header (subject, sender, date) on every chunk, then
 /// up to [`MAX_CHUNKS`] overlapping pieces of the cleaned body.
 pub fn chunks(m: &MessageRow, body: &str) -> Vec<String> {
-    let date = chrono::DateTime::from_timestamp_millis(m.date_ms).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
-    let from = if m.from.name.is_empty() { m.from.address.clone() } else { format!("{} <{}>", m.from.name, m.from.address) };
+    let date = chrono::DateTime::from_timestamp_millis(m.date_ms)
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
+    let from = if m.from.name.is_empty() {
+        m.from.address.clone()
+    } else {
+        format!("{} <{}>", m.from.name, m.from.address)
+    };
     let header = format!("Subject: {}\nFrom: {from}\nDate: {date}", m.subject.trim());
     let body: Vec<char> = clean_body(body).chars().collect();
     if body.is_empty() {
@@ -293,7 +384,10 @@ pub fn chunks(m: &MessageRow, body: &str) -> Vec<String> {
         let mut end = (start + CHUNK_CHARS).min(body.len());
         if end < body.len() {
             // End on whitespace when one is near.
-            if let Some(ws) = (end.saturating_sub(200)..end).rev().find(|&i| body[i].is_whitespace()) {
+            if let Some(ws) = (end.saturating_sub(200)..end)
+                .rev()
+                .find(|&i| body[i].is_whitespace())
+            {
                 end = ws;
             }
         }
@@ -335,14 +429,21 @@ impl Semantic {
         Arc::new(Semantic {
             embedder,
             index: RwLock::new(VecIndex::default()),
-            status: Mutex::new(SemanticStatus { state: "waiting".into(), ..Default::default() }),
+            status: Mutex::new(SemanticStatus {
+                state: "waiting".into(),
+                ..Default::default()
+            }),
             wake: tokio::sync::Notify::new(),
         })
     }
 
-    pub fn status(&self) -> SemanticStatus { self.status.lock().unwrap().clone() }
+    pub fn status(&self) -> SemanticStatus {
+        self.status.lock().unwrap().clone()
+    }
 
-    fn set(&self, f: impl FnOnce(&mut SemanticStatus)) { f(&mut self.status.lock().unwrap()) }
+    fn set(&self, f: impl FnOnce(&mut SemanticStatus)) {
+        f(&mut self.status.lock().unwrap())
+    }
 }
 
 /// Keep the vectors of `svc`'s messages complete: load what is stored, then embed what is
@@ -350,7 +451,9 @@ impl Semantic {
 pub async fn run(svc: Arc<Service>, sem: Arc<Semantic>) {
     let s = svc.clone();
     let loaded = tokio::task::spawn_blocking(move || -> Result<VecIndex> {
-        let Some(model) = s.db.embedding_model()? else { return Ok(VecIndex::default()) };
+        let Some(model) = s.db.embedding_model()? else {
+            return Ok(VecIndex::default());
+        };
         let mut idx = VecIndex::new(&model);
         let mut cur: Option<(String, Chunks)> = None;
         for (m, scale, v) in s.db.all_embeddings(&model)? {
@@ -385,7 +488,11 @@ pub async fn run(svc: Arc<Service>, sem: Arc<Semantic>) {
         let model = match sem.embedder.embed(&["ping".to_string()], "document").await {
             Ok((m, _)) => model_key(&m),
             Err(e) => {
-                let state = if matches!(e, EmbedError::Unavailable(_)) { "waiting" } else { "error" };
+                let state = if matches!(e, EmbedError::Unavailable(_)) {
+                    "waiting"
+                } else {
+                    "error"
+                };
                 sem.set(|st| {
                     st.state = state.into();
                     st.error = Some(e.to_string());
@@ -402,7 +509,9 @@ pub async fn run(svc: Arc<Service>, sem: Arc<Semantic>) {
         if sem.index.read().unwrap().model != model {
             let s = svc.clone();
             let m = model.clone();
-            if let Ok(Ok(n)) = tokio::task::spawn_blocking(move || s.db.drop_embeddings_except(&m)).await {
+            if let Ok(Ok(n)) =
+                tokio::task::spawn_blocking(move || s.db.drop_embeddings_except(&m)).await
+            {
                 if n > 0 {
                     tracing::info!(model = %model, dropped = n, "embedding model changed: rebuilding the semantic index");
                 }
@@ -410,7 +519,14 @@ pub async fn run(svc: Arc<Service>, sem: Arc<Semantic>) {
             *sem.index.write().unwrap() = VecIndex::new(&model);
         }
         if let Err(e) = index_missing(&svc, &sem, &model).await {
-            let state = if matches!(e.downcast_ref::<EmbedError>(), Some(EmbedError::Unavailable(_))) { "waiting" } else { "error" };
+            let state = if matches!(
+                e.downcast_ref::<EmbedError>(),
+                Some(EmbedError::Unavailable(_))
+            ) {
+                "waiting"
+            } else {
+                "error"
+            };
             tracing::warn!("semantic indexing paused: {e:#}");
             sem.set(|st| {
                 st.state = state.into();
@@ -432,20 +548,32 @@ async fn index_missing(svc: &Arc<Service>, sem: &Arc<Semantic>, model: &str) -> 
         let m = model.to_string();
         let (batch, (done, total)) = tokio::task::spawn_blocking(move || -> Result<_> {
             let batch = s.db.unembedded(&m, BATCH)?;
-            let texts: Vec<(MessageRow, Vec<String>)> = batch.into_iter().map(|row| {
-                let body = s.body_text(&row);
-                let c = chunks(&row, &body);
-                (row, c)
-            }).collect();
+            let texts: Vec<(MessageRow, Vec<String>)> = batch
+                .into_iter()
+                .map(|row| {
+                    let body = s.body_text(&row);
+                    let c = chunks(&row, &body);
+                    (row, c)
+                })
+                .collect();
             Ok((texts, s.db.embedding_counts(&m)?))
         })
         .await??;
         sem.set(|st| {
-            st.model = model.rsplit_once('@').map(|m| m.0).unwrap_or(model).to_string();
+            st.model = model
+                .rsplit_once('@')
+                .map(|m| m.0)
+                .unwrap_or(model)
+                .to_string();
             st.done = done;
             st.total = total;
             st.error = None;
-            st.state = if batch.is_empty() { "ready" } else { "indexing" }.into();
+            st.state = if batch.is_empty() {
+                "ready"
+            } else {
+                "indexing"
+            }
+            .into();
         });
         if batch.is_empty() {
             return Ok(());
@@ -455,7 +583,9 @@ async fn index_missing(svc: &Arc<Service>, sem: &Arc<Semantic>, model: &str) -> 
         for part in texts.chunks(orbit_core::EMBED_MAX_TEXTS) {
             let (got_model, v) = sem.embedder.embed(part, "document").await?;
             if !got_model.is_empty() && model_key(&got_model) != model {
-                anyhow::bail!(EmbedError::Unavailable(format!("embedding model changed to {got_model}")));
+                anyhow::bail!(EmbedError::Unavailable(format!(
+                    "embedding model changed to {got_model}"
+                )));
             }
             vectors.extend(v);
         }
@@ -493,8 +623,18 @@ pub const KEYWORD_BOOST: f32 = 0.12;
 /// Rank the union of keyword hits and matches by meaning: each message's similarity to the
 /// query plus a bonus for its keyword rank. Keyword hits without a vector yet (backfill
 /// still running) count as `floor`.
-pub fn rank(keyword: &[String], keyword_fuzzy: bool, meaning: &[(String, f32)], sims: &HashMap<String, f32>, floor: f32) -> Vec<(String, f32)> {
-    let boost = if keyword_fuzzy { KEYWORD_BOOST / 2.0 } else { KEYWORD_BOOST };
+pub fn rank(
+    keyword: &[String],
+    keyword_fuzzy: bool,
+    meaning: &[(String, f32)],
+    sims: &HashMap<String, f32>,
+    floor: f32,
+) -> Vec<(String, f32)> {
+    let boost = if keyword_fuzzy {
+        KEYWORD_BOOST / 2.0
+    } else {
+        KEYWORD_BOOST
+    };
     let mut score: HashMap<&str, f32> = HashMap::new();
     for (id, s) in meaning {
         score.insert(id, *s);
@@ -503,7 +643,10 @@ pub fn rank(keyword: &[String], keyword_fuzzy: bool, meaning: &[(String, f32)], 
         let base = sims.get(id).copied().unwrap_or(floor);
         *score.entry(id).or_insert(base) += boost / (r as f32 + 1.0);
     }
-    let mut out: Vec<(String, f32)> = score.into_iter().map(|(id, s)| (id.to_string(), s)).collect();
+    let mut out: Vec<(String, f32)> = score
+        .into_iter()
+        .map(|(id, s)| (id.to_string(), s))
+        .collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     out
 }
@@ -544,41 +687,73 @@ mod tests {
     #[test]
     fn body_cleanup_and_chunks() {
         let body = "Hallo,\n\ndie Kaution kommt nächste Woche.\n\n\n\nGruß\n-- \nMax Mustermann\nTel 0123\n";
-        assert_eq!(clean_body(body), "Hallo,\n\ndie Kaution kommt nächste Woche.\n\nGruß");
-        let reply = "Sounds good.\n\nOn Tue, 3 Jun 2025 at 10:00, Anna <a@x.de> wrote:\n> old text\n> more";
+        assert_eq!(
+            clean_body(body),
+            "Hallo,\n\ndie Kaution kommt nächste Woche.\n\nGruß"
+        );
+        let reply =
+            "Sounds good.\n\nOn Tue, 3 Jun 2025 at 10:00, Anna <a@x.de> wrote:\n> old text\n> more";
         assert_eq!(clean_body(reply), "Sounds good.");
         assert_eq!(clean_body("ok\n> quoted\nalso"), "ok\nalso");
         // Newsletter noise.
         let news = "body, table, td { font-family: Arial !important; }\n@media (prefers-color-scheme: dark){\n\
                     Last Minute Deals fallen wie Blätter \u{200C} \u{200C} \u{034F} \u{00AD}\n\
                     &zwnj;&nbsp;&zwnj;\nJetzt ansehen (https://www.coolblue.de/angebot?x=1) oder www.example.com\n\u{034F} \u{034F}";
-        assert_eq!(clean_body(news), "Last Minute Deals fallen wie Blätter\n\nJetzt ansehen oder");
+        assert_eq!(
+            clean_body(news),
+            "Last Minute Deals fallen wie Blätter\n\nJetzt ansehen oder"
+        );
 
         let m = MessageRow {
             subject: "Mietkaution".into(),
-            from: Addr { name: "Vermieter".into(), address: "v@example.com".into() },
+            from: Addr {
+                name: "Vermieter".into(),
+                address: "v@example.com".into(),
+            },
             date_ms: 1_760_000_000_000,
             ..Default::default()
         };
-        assert_eq!(chunks(&m, ""), vec!["Subject: Mietkaution\nFrom: Vermieter <v@example.com>\nDate: 2025-10-09".to_string()]);
+        assert_eq!(
+            chunks(&m, ""),
+            vec![
+                "Subject: Mietkaution\nFrom: Vermieter <v@example.com>\nDate: 2025-10-09"
+                    .to_string()
+            ]
+        );
         let long = "wort ".repeat(2000);
         let c = chunks(&m, &long);
         assert_eq!(c.len(), MAX_CHUNKS);
-        assert!(c.iter().all(|x| x.starts_with("Subject: Mietkaution") && x.chars().count() < CHUNK_CHARS + 120));
+        assert!(c.iter().all(
+            |x| x.starts_with("Subject: Mietkaution") && x.chars().count() < CHUNK_CHARS + 120
+        ));
     }
 
     #[test]
     fn meaning_first_ranking() {
-        let sims: HashMap<String, f32> = [("junk", 0.2), ("target", 0.71), ("related", 0.58), ("exact", 0.45)]
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v))
-            .collect();
+        let sims: HashMap<String, f32> = [
+            ("junk", 0.2),
+            ("target", 0.71),
+            ("related", 0.58),
+            ("exact", 0.45),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
         let meaning = vec![("target".to_string(), 0.71), ("related".to_string(), 0.58)];
         // A weak keyword hit doesn't beat a strong match by meaning.
         let r = rank(&["junk".into()], false, &meaning, &sims, 0.3);
-        assert_eq!(r.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["target", "related", "junk"]);
+        assert_eq!(
+            r.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(),
+            ["target", "related", "junk"]
+        );
         // A keyword hit that also means something close moves up (0.45 + 0.12 > 0.56).
-        let r = rank(&["exact".into()], false, &[("related".to_string(), 0.56)], &sims, 0.3);
+        let r = rank(
+            &["exact".into()],
+            false,
+            &[("related".to_string(), 0.56)],
+            &sims,
+            0.3,
+        );
         assert_eq!(r[0].0, "exact");
         // Fuzzy hits get half the bonus; unembedded hits count as the floor.
         let r = rank(&["new".into()], true, &[], &sims, 0.3);

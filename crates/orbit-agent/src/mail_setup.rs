@@ -22,7 +22,9 @@ pub const TOKEN_SECRET: &str = "mail_api_token";
 pub const SECRET_PREFIX: &str = "mail_";
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 pub fn launchd_plist(bin: &str, home: &str, listen: &str) -> String {
@@ -53,7 +55,11 @@ pub fn launchd_plist(bin: &str, home: &str, listen: &str) -> String {
 }
 
 pub fn systemd_unit(bin: &str, home: &str, listen: &str, system: bool) -> String {
-    let wanted = if system { "multi-user.target" } else { "default.target" };
+    let wanted = if system {
+        "multi-user.target"
+    } else {
+        "default.target"
+    };
     format!(
         "[Unit]
 Description=Orbit mail (IMAP sync and search)
@@ -77,19 +83,32 @@ WantedBy={wanted}
 }
 
 fn uid() -> String {
-    Command::new("id").arg("-u").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_else(|| "501".into())
+    Command::new("id")
+        .arg("-u")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|| "501".into())
 }
 
 fn run(cmd: &mut Command) -> Result<()> {
     let out = cmd.output().with_context(|| format!("running {cmd:?}"))?;
     if !out.status.success() {
-        bail!("{cmd:?} failed ({}): {}", out.status, String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "{cmd:?} failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(())
 }
 
 fn launchd_loaded(target: &str) -> bool {
-    Command::new("launchctl").args(["print", target]).output().map(|o| o.status.success()).unwrap_or(false)
+    Command::new("launchctl")
+        .args(["print", target])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 /// `orbit-mail` next to the running agent (or `bin`).
@@ -127,13 +146,19 @@ pub fn ensure_token(paths: &Paths) -> Result<bool> {
 }
 
 /// Store (or remove, with an empty value) `mail_*` secrets in this node's secrets.toml.
-pub fn set_secrets(paths: &Paths, set: &serde_json::Map<String, Value>, remove: &[String]) -> Result<Vec<String>> {
+pub fn set_secrets(
+    paths: &Paths,
+    set: &serde_json::Map<String, Value>,
+    remove: &[String],
+) -> Result<Vec<String>> {
     let path = paths.secrets_toml();
     let mut s = Secrets::load(&path)?;
     let mut names = vec![];
     for (k, v) in set {
         if !k.starts_with(SECRET_PREFIX) || k == TOKEN_SECRET || k.len() > 100 {
-            bail!("refusing to write secret {k:?}: only mail_* account secrets can be set this way");
+            bail!(
+                "refusing to write secret {k:?}: only mail_* account secrets can be set this way"
+            );
         }
         let v = v.as_str().context("secret values must be strings")?;
         s.insert(k.clone(), v.to_string());
@@ -152,11 +177,20 @@ pub fn set_secrets(paths: &Paths, set: &serde_json::Map<String, Value>, remove: 
 /// Write the unit/plist, generate the token and start orbit-mail on this node.
 pub fn setup(paths: &Paths, bin: Option<&str>, listen: &str, print_only: bool) -> Result<Value> {
     let bin = find_bin(bin)?.display().to_string();
-    let home = std::fs::canonicalize(&paths.home).unwrap_or(paths.home.clone()).display().to_string();
-    let created_token = if print_only { false } else { ensure_token(paths)? };
+    let home = std::fs::canonicalize(&paths.home)
+        .unwrap_or(paths.home.clone())
+        .display()
+        .to_string();
+    let created_token = if print_only {
+        false
+    } else {
+        ensure_token(paths)?
+    };
     if cfg!(target_os = "macos") {
         let plist = launchd_plist(&bin, &home, listen);
-        let path = dirs_home()?.join("Library/LaunchAgents").join(format!("{LAUNCHD_LABEL}.plist"));
+        let path = dirs_home()?
+            .join("Library/LaunchAgents")
+            .join(format!("{LAUNCHD_LABEL}.plist"));
         if !print_only {
             std::fs::create_dir_all(path.parent().expect("parent"))?;
             std::fs::write(&path, &plist)?;
@@ -171,9 +205,14 @@ pub fn setup(paths: &Paths, bin: Option<&str>, listen: &str, print_only: bool) -
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
             }
-            run(Command::new("launchctl").args(["bootstrap", &domain]).arg(&path))?;
+            run(Command::new("launchctl")
+                .args(["bootstrap", &domain])
+                .arg(&path))?;
         }
-        let runtime = Runtime::Launchd { label: LAUNCHD_LABEL.into(), plist: path.display().to_string() };
+        let runtime = Runtime::Launchd {
+            label: LAUNCHD_LABEL.into(),
+            plist: path.display().to_string(),
+        };
         Ok(json!({
             "runtime": runtime, "bin": bin, "unit_path": path.display().to_string(), "unit": plist,
             "token_secret": TOKEN_SECRET, "token_created": created_token, "logs": format!("{home}/mail.log"),
@@ -191,11 +230,18 @@ pub fn setup(paths: &Paths, bin: Option<&str>, listen: &str, print_only: bool) -
             std::fs::write(&path, &unit)?;
             let user: &[&str] = if system { &[] } else { &["--user"] };
             run(Command::new("systemctl").args(user).arg("daemon-reload"))?;
-            run(Command::new("systemctl").args(user).args(["enable", "--now", SYSTEMD_UNIT]))?;
+            run(Command::new("systemctl")
+                .args(user)
+                .args(["enable", "--now", SYSTEMD_UNIT]))?;
             // Pick up a changed unit / binary.
-            run(Command::new("systemctl").args(user).args(["restart", SYSTEMD_UNIT]))?;
+            run(Command::new("systemctl")
+                .args(user)
+                .args(["restart", SYSTEMD_UNIT]))?;
         }
-        let runtime = Runtime::Systemd { unit: SYSTEMD_UNIT.into(), user: !system };
+        let runtime = Runtime::Systemd {
+            unit: SYSTEMD_UNIT.into(),
+            user: !system,
+        };
         Ok(json!({
             "runtime": runtime, "bin": bin, "unit_path": path.display().to_string(), "unit": unit,
             "token_secret": TOKEN_SECRET, "token_created": created_token,
@@ -205,7 +251,9 @@ pub fn setup(paths: &Paths, bin: Option<&str>, listen: &str, print_only: bool) -
 }
 
 fn dirs_home() -> Result<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from).context("HOME is not set")
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("HOME is not set")
 }
 
 #[cfg(test)]
@@ -214,11 +262,20 @@ mod tests {
 
     #[test]
     fn units() {
-        let p = launchd_plist("/usr/local/bin/orbit-mail", "/Users/x/.orbit", "127.0.0.1:7480");
+        let p = launchd_plist(
+            "/usr/local/bin/orbit-mail",
+            "/Users/x/.orbit",
+            "127.0.0.1:7480",
+        );
         assert!(p.contains("<string>/usr/local/bin/orbit-mail</string><string>serve</string>"));
         assert!(p.contains("<string>dev.orbit.mail</string>"));
         assert!(p.contains("/Users/x/.orbit/mail.log"));
-        let u = systemd_unit("/usr/local/bin/orbit-mail", "/root/.orbit", "127.0.0.1:7480", true);
+        let u = systemd_unit(
+            "/usr/local/bin/orbit-mail",
+            "/root/.orbit",
+            "127.0.0.1:7480",
+            true,
+        );
         assert!(u.contains("ExecStart=/usr/local/bin/orbit-mail serve --listen 127.0.0.1:7480"));
         assert!(u.contains("Environment=ORBIT_HOME=/root/.orbit"));
         assert!(u.contains("WantedBy=multi-user.target"));
@@ -230,11 +287,18 @@ mod tests {
         let paths = Paths::new(dir.path());
         assert!(ensure_token(&paths).unwrap());
         assert!(!ensure_token(&paths).unwrap());
-        let token = Secrets::load(&paths.secrets_toml()).unwrap().get(TOKEN_SECRET).unwrap().to_string();
+        let token = Secrets::load(&paths.secrets_toml())
+            .unwrap()
+            .get(TOKEN_SECRET)
+            .unwrap()
+            .to_string();
         assert_eq!(token.len(), 64);
         let mut m = serde_json::Map::new();
         m.insert("mail_me_password".into(), json!("pw"));
-        assert_eq!(set_secrets(&paths, &m, &[]).unwrap(), vec!["mail_me_password"]);
+        assert_eq!(
+            set_secrets(&paths, &m, &[]).unwrap(),
+            vec!["mail_me_password"]
+        );
         let s = Secrets::load(&paths.secrets_toml()).unwrap();
         assert_eq!(s.get("mail_me_password"), Some("pw"));
         assert_eq!(s.get(TOKEN_SECRET), Some(token.as_str()), "token kept");
@@ -244,7 +308,17 @@ mod tests {
         let mut tok = serde_json::Map::new();
         tok.insert(TOKEN_SECRET.into(), json!("x"));
         assert!(set_secrets(&paths, &tok, &[]).is_err());
-        set_secrets(&paths, &serde_json::Map::new(), &["mail_me_password".into()]).unwrap();
-        assert_eq!(Secrets::load(&paths.secrets_toml()).unwrap().get("mail_me_password"), None);
+        set_secrets(
+            &paths,
+            &serde_json::Map::new(),
+            &["mail_me_password".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            Secrets::load(&paths.secrets_toml())
+                .unwrap()
+                .get("mail_me_password"),
+            None
+        );
     }
 }

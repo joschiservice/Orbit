@@ -54,11 +54,21 @@ async fn search_maps_documents() {
         .and(query_param("page_size", "5"))
         .and(header("Authorization", "Token t0ken"))
         .and(header("Accept", "application/json; version=9"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"count": 42, "next": null, "results": [d1, d2]})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"count": 42, "next": null, "results": [d1, d2]})),
+        )
         .mount(&server)
         .await;
     let (a, _tc) = build(&server.uri());
-    let out = a.invoke(&IntentCtx::system(), "paperless.search", json!({"query": "zebra", "limit": 5})).await.unwrap();
+    let out = a
+        .invoke(
+            &IntentCtx::system(),
+            "paperless.search",
+            json!({"query": "zebra", "limit": 5}),
+        )
+        .await
+        .unwrap();
     assert_eq!(out["count"], 42);
     let docs = out["documents"].as_array().unwrap();
     assert_eq!(docs.len(), 2);
@@ -93,12 +103,21 @@ async fn input_validation() {
         ("paperless.search", json!({"query": "x", "bogus": 1})),
         ("paperless.get_document", json!({"id": 0})),
         ("paperless.get_document", json!({"id": "x"})),
-        ("paperless.upload", json!({"filename": "a/b.pdf", "content_base64": "aGk="})),
-        ("paperless.upload", json!({"filename": "a.pdf", "content_base64": "!!!"})),
+        (
+            "paperless.upload",
+            json!({"filename": "a/b.pdf", "content_base64": "aGk="}),
+        ),
+        (
+            "paperless.upload",
+            json!({"filename": "a.pdf", "content_base64": "!!!"}),
+        ),
         ("paperless.tag_document", json!({"id": 1, "tags": []})),
         ("paperless.task_status", json!({"task_id": ""})),
     ] {
-        let e = a.invoke(&IntentCtx::system(), intent, input.clone()).await.unwrap_err();
+        let e = a
+            .invoke(&IntentCtx::system(), intent, input.clone())
+            .await
+            .unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidInput, "{intent} {input}: {e}");
     }
 }
@@ -109,7 +128,10 @@ async fn http_error_mapping() {
     mount_lookups(&server).await;
     Mock::given(method("GET"))
         .and(path("/api/documents/999/"))
-        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"detail": "No Document matches the given query."})))
+        .respond_with(
+            ResponseTemplate::new(404)
+                .set_body_json(json!({"detail": "No Document matches the given query."})),
+        )
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -118,22 +140,45 @@ async fn http_error_mapping() {
         .mount(&server)
         .await;
     let (a, _) = build(&server.uri());
-    let e = a.invoke(&IntentCtx::system(), "paperless.get_document", json!({"id": 999})).await.unwrap_err();
+    let e = a
+        .invoke(
+            &IntentCtx::system(),
+            "paperless.get_document",
+            json!({"id": 999}),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::NotFound);
-    let e = a.invoke(&IntentCtx::system(), "paperless.get_document", json!({"id": 1})).await.unwrap_err();
+    let e = a
+        .invoke(
+            &IntentCtx::system(),
+            "paperless.get_document",
+            json!({"id": 1}),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::PermissionDenied);
 
     // Nothing listening → unavailable.
     let (down, _) = build("http://127.0.0.1:1");
-    let e = down.invoke(&IntentCtx::system(), "paperless.list_tags", json!({})).await.unwrap_err();
+    let e = down
+        .invoke(&IntentCtx::system(), "paperless.list_tags", json!({}))
+        .await
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::Unavailable, "{e}");
     let g = down.glance().await.unwrap();
     assert_eq!(g.level, "error");
 
     // Missing token secret.
-    let tc = TestContext::new("paperless", json!({"base_url": server.uri(), "token_secret": "nope"}));
+    let tc = TestContext::new(
+        "paperless",
+        json!({"base_url": server.uri(), "token_secret": "nope"}),
+    );
     let a = PaperlessAdapter::new(tc.build()).unwrap();
-    let e = a.invoke(&IntentCtx::system(), "paperless.list_tags", json!({})).await.unwrap_err();
+    let e = a
+        .invoke(&IntentCtx::system(), "paperless.list_tags", json!({}))
+        .await
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::Unauthenticated);
 }
 
@@ -147,7 +192,14 @@ async fn get_document_truncates_content() {
         .mount(&server)
         .await;
     let (a, _) = build(&server.uri());
-    let out = a.invoke(&IntentCtx::system(), "paperless.get_document", json!({"id": 11, "max_chars": 10})).await.unwrap();
+    let out = a
+        .invoke(
+            &IntentCtx::system(),
+            "paperless.get_document",
+            json!({"id": 11, "max_chars": 10}),
+        )
+        .await
+        .unwrap();
     assert_eq!(out["content"], "Content of");
     assert_eq!(out["truncated"], true);
     assert_eq!(out["tags"], json!(["Bills"]));
@@ -161,8 +213,12 @@ async fn upload_multipart_creates_missing_tags() {
     mount_lookups(&server).await;
     Mock::given(method("POST"))
         .and(path("/api/tags/"))
-        .and(body_partial_json(json!({"name": "receipts", "matching_algorithm": 0})))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": 7, "name": "receipts"})))
+        .and(body_partial_json(
+            json!({"name": "receipts", "matching_algorithm": 0}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(json!({"id": 7, "name": "receipts"})),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -185,11 +241,23 @@ async fn upload_multipart_creates_missing_tags() {
     assert_eq!(out, json!({"task_id": "2f0c7c9e-task"}));
 
     let reqs = server.received_requests().await.unwrap();
-    let up = reqs.iter().find(|r| r.url.path() == "/api/documents/post_document/").unwrap();
-    let ct = up.headers.get("content-type").unwrap().to_str().unwrap().to_string();
+    let up = reqs
+        .iter()
+        .find(|r| r.url.path() == "/api/documents/post_document/")
+        .unwrap();
+    let ct = up
+        .headers
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
     assert!(ct.starts_with("multipart/form-data; boundary="), "{ct}");
     let body = String::from_utf8_lossy(&up.body).to_string();
-    assert!(body.contains("name=\"document\"; filename=\"scan.pdf\""), "{body}");
+    assert!(
+        body.contains("name=\"document\"; filename=\"scan.pdf\""),
+        "{body}"
+    );
     assert!(body.contains("Content-Type: application/pdf"));
     assert!(body.contains("%PDF-1.4 hello"));
     assert!(body.contains("name=\"title\"\r\n\r\nMy scan\r\n"));
@@ -216,7 +284,14 @@ async fn tag_document_uses_bulk_edit() {
         .mount(&server)
         .await;
     let (a, _) = build(&server.uri());
-    let out = a.invoke(&IntentCtx::system(), "paperless.tag_document", json!({"id": 11, "tags": ["bills"]})).await.unwrap();
+    let out = a
+        .invoke(
+            &IntentCtx::system(),
+            "paperless.tag_document",
+            json!({"id": 11, "tags": ["bills"]}),
+        )
+        .await
+        .unwrap();
     assert_eq!(out, json!({"id": 11, "tags": ["Inbox", "Bills"]}));
 }
 
@@ -246,16 +321,43 @@ async fn list_tags_delete_and_task_status() {
         .mount(&server)
         .await;
     let (a, _) = build(&server.uri());
-    let tags = a.invoke(&IntentCtx::system(), "paperless.list_tags", Value::Null).await.unwrap();
-    assert_eq!(tags[0], json!({"id": 1, "name": "Inbox", "document_count": 3, "is_inbox_tag": true}));
-    let del = a.invoke(&IntentCtx::system(), "paperless.delete_document", json!({"id": 11})).await.unwrap();
+    let tags = a
+        .invoke(&IntentCtx::system(), "paperless.list_tags", Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(
+        tags[0],
+        json!({"id": 1, "name": "Inbox", "document_count": 3, "is_inbox_tag": true})
+    );
+    let del = a
+        .invoke(
+            &IntentCtx::system(),
+            "paperless.delete_document",
+            json!({"id": 11}),
+        )
+        .await
+        .unwrap();
     assert_eq!(del, json!({"id": 11, "deleted": true}));
-    let st = a.invoke(&IntentCtx::system(), "paperless.task_status", json!({"task_id": "abc"})).await.unwrap();
+    let st = a
+        .invoke(
+            &IntentCtx::system(),
+            "paperless.task_status",
+            json!({"task_id": "abc"}),
+        )
+        .await
+        .unwrap();
     assert_eq!(st["status"], "success");
     assert_eq!(st["done"], true);
     assert_eq!(st["document_id"], 12);
     assert_eq!(st["url"], "https://docs.example.org/documents/12/details");
-    let e = a.invoke(&IntentCtx::system(), "paperless.task_status", json!({"task_id": "missing"})).await.unwrap_err();
+    let e = a
+        .invoke(
+            &IntentCtx::system(),
+            "paperless.task_status",
+            json!({"task_id": "missing"}),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::NotFound);
 }
 
@@ -263,7 +365,10 @@ async fn mount_listing(server: &MockServer, docs: Vec<Value>) {
     Mock::given(method("GET"))
         .and(path("/api/documents/"))
         .and(query_param("ordering", "-added"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"count": docs.len(), "next": null, "results": docs})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"count": docs.len(), "next": null, "results": docs})),
+        )
         .mount(server)
         .await;
 }
@@ -278,13 +383,24 @@ async fn document_added_baseline_then_exactly_one_event() {
 
     // First run: baseline only.
     assert_eq!(a.poll_once().await.unwrap(), 0);
-    assert_eq!(tc.kv.get("paperless:paperless", "last_seen_id").await, Some(json!(3)));
+    assert_eq!(
+        tc.kv.get("paperless:paperless", "last_seen_id").await,
+        Some(json!(3))
+    );
     assert!(rx.try_recv().is_err());
 
     // A new document appears.
     server.reset().await;
     mount_lookups(&server).await;
-    mount_listing(&server, vec![doc(4, "Four", &[1]), doc(3, "Three", &[]), doc(2, "Two", &[])]).await;
+    mount_listing(
+        &server,
+        vec![
+            doc(4, "Four", &[1]),
+            doc(3, "Three", &[]),
+            doc(2, "Two", &[]),
+        ],
+    )
+    .await;
     let mut full = doc(4, "Four", &[1]);
     full["content"] = json!("x".repeat(5000));
     Mock::given(method("GET"))
@@ -305,9 +421,15 @@ async fn document_added_baseline_then_exactly_one_event() {
     assert_eq!(ev.payload["title"], "Four");
     assert_eq!(ev.payload["tags"], json!(["Inbox"]));
     assert_eq!(ev.payload["correspondent"], "ACME Corp");
-    assert_eq!(ev.payload["url"], "https://docs.example.org/documents/4/details");
+    assert_eq!(
+        ev.payload["url"],
+        "https://docs.example.org/documents/4/details"
+    );
     assert_eq!(ev.payload["content_excerpt"].as_str().unwrap().len(), 2000);
-    assert_eq!(tc.kv.get("paperless:paperless", "last_seen_id").await, Some(json!(4)));
+    assert_eq!(
+        tc.kv.get("paperless:paperless", "last_seen_id").await,
+        Some(json!(4))
+    );
 
     // A restart (new adapter, same kv) keeps the state: no flood.
     let b = PaperlessAdapter::new(tc.build()).unwrap();
@@ -321,7 +443,10 @@ async fn empty_instance_baseline_is_zero() {
     mount_listing(&server, vec![]).await;
     let (a, tc) = build(&server.uri());
     assert_eq!(a.poll_once().await.unwrap(), 0);
-    assert_eq!(tc.kv.get("paperless:paperless", "last_seen_id").await, Some(json!(0)));
+    assert_eq!(
+        tc.kv.get("paperless:paperless", "last_seen_id").await,
+        Some(json!(0))
+    );
 }
 
 #[tokio::test]
@@ -330,17 +455,26 @@ async fn falls_back_when_api_version_rejected() {
     Mock::given(method("GET"))
         .and(path("/api/tags/"))
         .and(header("Accept", "application/json; version=9"))
-        .respond_with(ResponseTemplate::new(406).set_body_json(json!({"detail": "Invalid version in \"Accept\" header."})))
+        .respond_with(
+            ResponseTemplate::new(406)
+                .set_body_json(json!({"detail": "Invalid version in \"Accept\" header."})),
+        )
         .mount(&server)
         .await;
     Mock::given(method("GET"))
         .and(path("/api/tags/"))
         .and(header("Accept", "application/json"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"count": 0, "next": null, "results": []})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"count": 0, "next": null, "results": []})),
+        )
         .mount(&server)
         .await;
     let (a, _) = build(&server.uri());
-    let out = a.invoke(&IntentCtx::system(), "paperless.list_tags", json!({})).await.unwrap();
+    let out = a
+        .invoke(&IntentCtx::system(), "paperless.list_tags", json!({}))
+        .await
+        .unwrap();
     assert_eq!(out, json!([]));
 }
 
@@ -357,14 +491,20 @@ async fn glance_counts() {
     Mock::given(method("GET"))
         .and(path("/api/documents/"))
         .and(query_param("ordering", "-added"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"count": 1284, "results": [doc(9, "Newest", &[])]})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"count": 1284, "results": [doc(9, "Newest", &[])]})),
+        )
         .mount(&server)
         .await;
     let (a, _) = build(&server.uri());
     let g = a.glance().await.unwrap();
     assert_eq!(g.level, "ok");
     assert_eq!(g.summary, "1,284 documents · 3 in inbox");
-    assert!(g.metrics.iter().any(|m| m.label == "Last added" && m.value == "Newest"));
+    assert!(g
+        .metrics
+        .iter()
+        .any(|m| m.label == "Last added" && m.value == "Newest"));
 }
 
 #[test]

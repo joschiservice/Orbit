@@ -48,7 +48,10 @@ pub mod request {
 
 #[derive(Clone, PartialEq, Message)]
 pub struct Response {
-    #[prost(oneof = "response::Kind", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15")]
+    #[prost(
+        oneof = "response::Kind",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15"
+    )]
     pub kind: Option<response::Kind>,
 }
 
@@ -362,13 +365,18 @@ pub fn encode_frame<M: Message>(msg: &M) -> Vec<u8> {
     buf.to_vec()
 }
 
-pub async fn write_frame<W: AsyncWrite + Unpin, M: Message>(w: &mut W, msg: &M) -> Result<(), FrameError> {
+pub async fn write_frame<W: AsyncWrite + Unpin, M: Message>(
+    w: &mut W,
+    msg: &M,
+) -> Result<(), FrameError> {
     w.write_all(&encode_frame(msg)).await?;
     Ok(())
 }
 
 /// Read one frame. Returns `Ok(None)` on a clean end of stream before a new frame.
-pub async fn read_frame<R: AsyncRead + Unpin, M: Message + Default>(r: &mut R) -> Result<Option<M>, FrameError> {
+pub async fn read_frame<R: AsyncRead + Unpin, M: Message + Default>(
+    r: &mut R,
+) -> Result<Option<M>, FrameError> {
     let mut len = [0u8; 4];
     match r.read_exact(&mut len).await {
         Ok(_) => {}
@@ -386,7 +394,13 @@ pub async fn read_frame<R: AsyncRead + Unpin, M: Message + Default>(r: &mut R) -
 
 impl Response {
     pub fn error(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Response { kind: Some(response::Kind::Error(Error { code: code.into(), message: message.into(), data_json: String::new() })) }
+        Response {
+            kind: Some(response::Kind::Error(Error {
+                code: code.into(),
+                message: message.into(),
+                data_json: String::new(),
+            })),
+        }
     }
 }
 
@@ -396,7 +410,12 @@ mod tests {
 
     #[tokio::test]
     async fn frame_roundtrip() {
-        let req = Request { kind: Some(request::Kind::Rpc(Rpc { method: "tasks.list".into(), params_json: "{}".into() })) };
+        let req = Request {
+            kind: Some(request::Kind::Rpc(Rpc {
+                method: "tasks.list".into(),
+                params_json: "{}".into(),
+            })),
+        };
         let bytes = encode_frame(&req);
         let mut cursor = std::io::Cursor::new(bytes);
         let back: Request = read_frame(&mut cursor).await.unwrap().unwrap();

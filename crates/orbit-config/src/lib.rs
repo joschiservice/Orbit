@@ -39,8 +39,9 @@ use automerge::{ActorId, Automerge, Change, ChangeHash, ReadDoc, ROOT};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
 use orbit_core::{
-    enrollment_message, revocation_message, ChangeInfo, ConfigEdit, ConfigStore, Conflict, ConflictValue, Device, DeviceId,
-    DeviceKey, EditOp, MergeReport, OrbitConfig, OrbitError, SignedChange,
+    enrollment_message, revocation_message, ChangeInfo, ConfigEdit, ConfigStore, Conflict,
+    ConflictValue, Device, DeviceId, DeviceKey, EditOp, MergeReport, OrbitConfig, OrbitError,
+    SignedChange,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -62,17 +63,27 @@ fn decode_sig(s: &str) -> Option<Vec<u8>> {
 
 /// `enrollment_sig` of `dev` is a valid owner signature for `id`.
 pub fn enrollment_valid(owner: &DeviceId, id: &str, dev: &Device) -> bool {
-    let Some(sig) = decode_sig(&dev.enrollment_sig) else { return false };
-    owner.verify(&enrollment_message(&DeviceId(id.to_string()), &dev.name, dev.kind), &sig)
+    let Some(sig) = decode_sig(&dev.enrollment_sig) else {
+        return false;
+    };
+    owner.verify(
+        &enrollment_message(&DeviceId(id.to_string()), &dev.name, dev.kind),
+        &sig,
+    )
 }
 
 /// `revocation_sig` of `dev` is a valid owner signature for `id`.
 pub fn revocation_valid(owner: &DeviceId, id: &str, dev: &Device) -> bool {
-    let Some(sig) = decode_sig(&dev.revocation_sig) else { return false };
+    let Some(sig) = decode_sig(&dev.revocation_sig) else {
+        return false;
+    };
     owner.verify(&revocation_message(&DeviceId(id.to_string())), &sig)
 }
 
-fn lenient_map<T: serde::de::DeserializeOwned>(v: Option<&Json>, field: &str) -> BTreeMap<String, T> {
+fn lenient_map<T: serde::de::DeserializeOwned>(
+    v: Option<&Json>,
+    field: &str,
+) -> BTreeMap<String, T> {
     let mut out = BTreeMap::new();
     if let Some(Json::Object(m)) = v {
         for (k, v) in m {
@@ -80,7 +91,9 @@ fn lenient_map<T: serde::de::DeserializeOwned>(v: Option<&Json>, field: &str) ->
                 Ok(t) => {
                     out.insert(k.clone(), t);
                 }
-                Err(e) => tracing::warn!(%field, key = %k, error = %e, "skipping unreadable config entry"),
+                Err(e) => {
+                    tracing::warn!(%field, key = %k, error = %e, "skipping unreadable config entry")
+                }
             }
         }
     }
@@ -88,7 +101,8 @@ fn lenient_map<T: serde::de::DeserializeOwned>(v: Option<&Json>, field: &str) ->
 }
 
 fn lenient_field<T: serde::de::DeserializeOwned + Default>(v: Option<&Json>) -> T {
-    v.and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+    v.and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
 }
 
 /// JSON → `OrbitConfig`, skipping entries that fail to deserialize (e.g. a half-merged
@@ -239,7 +253,11 @@ impl ConfigLog {
         let path = dir.join(LOG_FILE);
         let file: LogFile = serde_json::from_slice(&std::fs::read(&path)?)
             .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
-        anyhow::ensure!(file.version == 1, "unsupported config log version {}", file.version);
+        anyhow::ensure!(
+            file.version == 1,
+            "unsupported config log version {}",
+            file.version
+        );
         let log = ConfigLog::empty(dir, device, file.owner_key);
         let mut changes = Vec::with_capacity(file.changes.len());
         for c in &file.changes {
@@ -258,30 +276,65 @@ impl ConfigLog {
 
     /// Genesis on the first node: pins owner key, sets owner_key and enrolls `self_device`
     /// (owner-signed) in one change authored by `device`.
-    pub fn create(dir: &Path, device: DeviceKey, owner: &DeviceKey, mut self_device: Device) -> anyhow::Result<ConfigLog> {
-        anyhow::ensure!(!Self::exists(dir), "config log already exists at {}", dir.display());
+    pub fn create(
+        dir: &Path,
+        device: DeviceKey,
+        owner: &DeviceKey,
+        mut self_device: Device,
+    ) -> anyhow::Result<ConfigLog> {
+        anyhow::ensure!(
+            !Self::exists(dir),
+            "config log already exists at {}",
+            dir.display()
+        );
         std::fs::create_dir_all(dir)?;
         let id = device.id();
         let owner_key = owner.id().0;
-        self_device.enrollment_sig = enroll::sign_enrollment(owner, &id, &self_device.name, self_device.kind);
+        self_device.enrollment_sig =
+            enroll::sign_enrollment(owner, &id, &self_device.name, self_device.kind);
         if self_device.enrolled_at == 0 {
             self_device.enrolled_at = orbit_core::now_ms();
         }
         self_device.revoked = false;
         self_device.revocation_sig.clear();
-        let mut cfg = OrbitConfig { owner_key: owner_key.clone(), ..Default::default() };
+        let mut cfg = OrbitConfig {
+            owner_key: owner_key.clone(),
+            ..Default::default()
+        };
         cfg.devices.insert(id.0.clone(), self_device);
         let log = ConfigLog::empty(dir, device, owner_key);
-        let Json::Object(top) = serde_json::to_value(&cfg)? else { unreachable!() };
-        let ops = top.into_iter().map(|(k, v)| EditOp::Set { path: vec![k], value: v }).collect();
-        log.edit(ConfigEdit { ops, message: "genesis".into() }).map_err(|e| anyhow::anyhow!("genesis: {e}"))?;
+        let Json::Object(top) = serde_json::to_value(&cfg)? else {
+            unreachable!()
+        };
+        let ops = top
+            .into_iter()
+            .map(|(k, v)| EditOp::Set {
+                path: vec![k],
+                value: v,
+            })
+            .collect();
+        log.edit(ConfigEdit {
+            ops,
+            message: "genesis".into(),
+        })
+        .map_err(|e| anyhow::anyhow!("genesis: {e}"))?;
         Ok(log)
     }
 
     /// A joining device before its first pull: empty log that pins the owner public key.
-    pub fn create_joining(dir: &Path, device: DeviceKey, owner_key: &str) -> anyhow::Result<ConfigLog> {
-        anyhow::ensure!(!Self::exists(dir), "config log already exists at {}", dir.display());
-        DeviceId(owner_key.to_string()).verifying_key().map_err(|e| anyhow::anyhow!("invalid owner key: {e}"))?;
+    pub fn create_joining(
+        dir: &Path,
+        device: DeviceKey,
+        owner_key: &str,
+    ) -> anyhow::Result<ConfigLog> {
+        anyhow::ensure!(
+            !Self::exists(dir),
+            "config log already exists at {}",
+            dir.display()
+        );
+        DeviceId(owner_key.to_string())
+            .verifying_key()
+            .map_err(|e| anyhow::anyhow!("invalid owner key: {e}"))?;
         std::fs::create_dir_all(dir)?;
         let log = ConfigLog::empty(dir, device, owner_key.to_string());
         {
@@ -304,7 +357,11 @@ impl ConfigLog {
         let file = LogFile {
             version: 1,
             owner_key: self.owner_key.clone(),
-            changes: inner.entries.iter().map(|e| StoredChange::from_signed(&e.signed)).collect(),
+            changes: inner
+                .entries
+                .iter()
+                .map(|e| StoredChange::from_signed(&e.signed))
+                .collect(),
         };
         let bytes = serde_json::to_vec(&file)?;
         std::fs::create_dir_all(&self.dir)?;
@@ -320,17 +377,30 @@ impl ConfigLog {
 
     /// Cheap checks that need no document state.
     fn precheck(sc: SignedChange) -> Result<Candidate, String> {
-        let change = Change::from_bytes(sc.change.clone()).map_err(|e| format!("unparseable change: {e}"))?;
+        let change = Change::from_bytes(sc.change.clone())
+            .map_err(|e| format!("unparseable change: {e}"))?;
         let hash = change.hash();
         if hash.0.as_slice() != sc.hash.as_slice() {
             return Err(format!("change {}: hash mismatch", short_hex(&sc.hash)));
         }
         if !sc.author.verify(&sc.hash, &sc.signature) {
-            return Err(format!("change {}: bad signature by {}", short_hex(&sc.hash), sc.author.short()));
+            return Err(format!(
+                "change {}: bad signature by {}",
+                short_hex(&sc.hash),
+                sc.author.short()
+            ));
         }
-        let author_bytes = sc.author.verifying_key().map(|k| k.to_bytes().to_vec()).unwrap_or_default();
+        let author_bytes = sc
+            .author
+            .verifying_key()
+            .map(|k| k.to_bytes().to_vec())
+            .unwrap_or_default();
         if change.actor_id().to_bytes() != author_bytes.as_slice() {
-            return Err(format!("change {}: actor does not match author {}", short_hex(&sc.hash), sc.author.short()));
+            return Err(format!(
+                "change {}: actor does not match author {}",
+                short_hex(&sc.hash),
+                sc.author.short()
+            ));
         }
         Ok(Candidate { signed: sc, change })
     }
@@ -341,21 +411,41 @@ impl ConfigLog {
         let deps: Vec<ChangeHash> = change.deps().to_vec();
         let head = [change.hash()];
         let hx = short_hex(&change.hash().0);
-        let before = trusted(materialize(doc::root_json(trial, Some(&deps))), &self.owner_key);
-        let after = trusted(materialize(doc::root_json(trial, Some(&head))), &self.owner_key);
+        let before = trusted(
+            materialize(doc::root_json(trial, Some(&deps))),
+            &self.owner_key,
+        );
+        let after = trusted(
+            materialize(doc::root_json(trial, Some(&head))),
+            &self.owner_key,
+        );
         if after.owner_key != self.owner_key {
-            return Err(format!("change {hx}: owner_key {:?} does not match the pinned owner key", after.owner_key));
+            return Err(format!(
+                "change {hx}: owner_key {:?} does not match the pinned owner key",
+                after.owner_key
+            ));
         }
         if before.owner_key.is_empty() {
             if !after.is_enrolled(author) {
-                return Err(format!("change {hx}: genesis author {} is not owner-enrolled", author.short()));
+                return Err(format!(
+                    "change {hx}: genesis author {} is not owner-enrolled",
+                    author.short()
+                ));
             }
         } else {
             if !before.is_enrolled(author) {
-                return Err(format!("change {hx}: author {} is not an enrolled device", author.short()));
+                return Err(format!(
+                    "change {hx}: author {} is not an enrolled device",
+                    author.short()
+                ));
             }
             let ids = |h: &[ChangeHash]| -> Vec<String> {
-                trial.get_all_at(ROOT, "owner_key", h).unwrap_or_default().into_iter().map(|(_, id)| id.to_string()).collect()
+                trial
+                    .get_all_at(ROOT, "owner_key", h)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(_, id)| id.to_string())
+                    .collect()
             };
             if ids(&deps) != ids(&head) {
                 return Err(format!("change {hx}: modifies owner_key"));
@@ -388,12 +478,16 @@ impl ConfigLog {
                 report.reasons.push("malformed change hash".into());
                 continue;
             };
-            if inner.index.contains(&hash) || inner.pending.iter().any(|p| p.change.hash() == hash) {
+            if inner.index.contains(&hash) || inner.pending.iter().any(|p| p.change.hash() == hash)
+            {
                 continue;
             }
             if inner.rejected.contains(&hash) {
                 report.rejected += 1;
-                report.reasons.push(format!("change {}: previously rejected", short_hex(&hash.0)));
+                report.reasons.push(format!(
+                    "change {}: previously rejected",
+                    short_hex(&hash.0)
+                ));
                 continue;
             }
             match Self::precheck(sc) {
@@ -415,7 +509,10 @@ impl ConfigLog {
                     let hash = c.change.hash();
                     inner.rejected.insert(hash);
                     report.rejected += 1;
-                    report.reasons.push(format!("change {}: depends on a rejected change", short_hex(&hash.0)));
+                    report.reasons.push(format!(
+                        "change {}: depends on a rejected change",
+                        short_hex(&hash.0)
+                    ));
                     progress = true;
                     continue;
                 }
@@ -449,13 +546,19 @@ impl ConfigLog {
             }
         }
         for p in &inner.pending {
-            report.reasons.push(format!("change {}: pending (waiting for dependencies)", short_hex(&p.change.hash().0)));
+            report.reasons.push(format!(
+                "change {}: pending (waiting for dependencies)",
+                short_hex(&p.change.hash().0)
+            ));
         }
         report
     }
 
     fn author_name(raw: &OrbitConfig, id: &str) -> String {
-        raw.devices.get(id).map(|d| d.name.clone()).unwrap_or_default()
+        raw.devices
+            .get(id)
+            .map(|d| d.name.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -490,7 +593,8 @@ impl ConfigStore for ConfigLog {
             .get_change_by_hash(&hash)
             .ok_or_else(|| OrbitError::internal("committed change not found"))?;
         let me = self.key.id();
-        self.check(&trial, &change, &me).map_err(OrbitError::denied)?;
+        self.check(&trial, &change, &me)
+            .map_err(OrbitError::denied)?;
         let signed = SignedChange {
             hash: hash.0.to_vec(),
             change: change.raw_bytes().to_vec(),
@@ -504,7 +608,11 @@ impl ConfigStore for ConfigLog {
     }
 
     fn known_hashes(&self) -> Vec<Vec<u8>> {
-        self.lock().entries.iter().map(|e| e.signed.hash.clone()).collect()
+        self.lock()
+            .entries
+            .iter()
+            .map(|e| e.signed.hash.clone())
+            .collect()
     }
 
     fn missing_for(&self, known: &[Vec<u8>]) -> Vec<SignedChange> {
@@ -542,7 +650,11 @@ impl ConfigStore for ConfigLog {
                             Ok(b) => {
                                 let id = DeviceId::from_public_bytes(&b);
                                 let name = Self::author_name(&inner.raw, id.as_str());
-                                if name.is_empty() { id.0 } else { name }
+                                if name.is_empty() {
+                                    id.0
+                                } else {
+                                    name
+                                }
                             }
                             Err(_) => hex::encode(&actor),
                         };

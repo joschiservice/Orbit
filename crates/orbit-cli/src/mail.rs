@@ -5,7 +5,9 @@ use crate::fmt::{pretty, s, table};
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Subcommand};
 use orbit_core::{AdapterConfig, Caller, Desired, EditOp, Runtime, ServiceSpec};
-use orbit_mail::account::{id_from_email, valid_id, AccountSpec, AuthKind, Mode, OAuthCreds, Provider, TlsMode};
+use orbit_mail::account::{
+    id_from_email, valid_id, AccountSpec, AuthKind, Mode, OAuthCreds, Provider, TlsMode,
+};
 use orbit_mail::imap::{self, Creds};
 use serde_json::{json, Value};
 use std::io::BufRead;
@@ -117,25 +119,50 @@ pub struct AccountAdd {
 }
 
 async fn invoke(cli: &Cli, intent: &str, input: Value) -> Result<Value> {
-    Ok(cli.target().await?.invoke_intent(intent, &input, &Caller::User { device: cli.device_id() }, None).await?)
+    Ok(cli
+        .target()
+        .await?
+        .invoke_intent(
+            intent,
+            &input,
+            &Caller::User {
+                device: cli.device_id(),
+            },
+            None,
+        )
+        .await?)
 }
 
 /// The node that runs the mail adapter (and orbit-mail).
 fn mail_node(cfg: &orbit_core::OrbitConfig) -> Result<String> {
-    let ac = cfg.adapters.get(ADAPTER).ok_or_else(|| anyhow!("no mail adapter configured: run `orbit mail setup [--node <node>]` first"))?;
+    let ac = cfg.adapters.get(ADAPTER).ok_or_else(|| {
+        anyhow!("no mail adapter configured: run `orbit mail setup [--node <node>]` first")
+    })?;
     if !ac.node.is_empty() {
         return Ok(ac.node.clone());
     }
-    cfg.services.get(&ac.service).map(|s| s.node.clone()).filter(|n| !n.is_empty()).ok_or_else(|| anyhow!("the mail adapter has no node"))
+    cfg.services
+        .get(&ac.service)
+        .map(|s| s.node.clone())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| anyhow!("the mail adapter has no node"))
 }
 
 pub async fn run(cli: &Cli, cmd: MailCmd, json_out: bool) -> Result<()> {
     match cmd {
         MailCmd::Setup { bin, listen, print } => setup(cli, bin, listen, print, json_out).await,
-        MailCmd::Account { cmd: AccountCmd::Add(a) } => account_add(cli, *a).await,
-        MailCmd::Account { cmd: AccountCmd::Rm { id } } => account_rm(cli, &id).await,
+        MailCmd::Account {
+            cmd: AccountCmd::Add(a),
+        } => account_add(cli, *a).await,
+        MailCmd::Account {
+            cmd: AccountCmd::Rm { id },
+        } => account_rm(cli, &id).await,
         MailCmd::Accounts => accounts(cli, json_out).await,
-        MailCmd::Search { query, account, limit } => search(cli, &query.join(" "), account, limit, json_out).await,
+        MailCmd::Search {
+            query,
+            account,
+            limit,
+        } => search(cli, &query.join(" "), account, limit, json_out).await,
         MailCmd::Sync { account } => {
             let input = match account {
                 Some(a) => json!({ "account": a }),
@@ -148,10 +175,24 @@ pub async fn run(cli: &Cli, cmd: MailCmd, json_out: bool) -> Result<()> {
     }
 }
 
-async fn setup(cli: &Cli, bin: Option<String>, listen: String, print: bool, json_out: bool) -> Result<()> {
-    let node = cli.node.clone().unwrap_or_else(|| cli.settings.node_name.clone());
+async fn setup(
+    cli: &Cli,
+    bin: Option<String>,
+    listen: String,
+    print: bool,
+    json_out: bool,
+) -> Result<()> {
+    let node = cli
+        .node
+        .clone()
+        .unwrap_or_else(|| cli.settings.node_name.clone());
     let conn = cli.node_conn(&node).await?;
-    let r = conn.rpc("mail.setup", json!({ "bin": bin, "listen": listen, "print": print })).await?;
+    let r = conn
+        .rpc(
+            "mail.setup",
+            json!({ "bin": bin, "listen": listen, "print": print }),
+        )
+        .await?;
     if print {
         print!("{}", s(&r["unit"]));
         return Ok(());
@@ -159,9 +200,14 @@ async fn setup(cli: &Cli, bin: Option<String>, listen: String, print: bool, json
     if json_out {
         pretty(&r);
     }
-    let runtime: Runtime = serde_json::from_value(r["runtime"].clone()).context("mail.setup returned no runtime")?;
+    let runtime: Runtime =
+        serde_json::from_value(r["runtime"].clone()).context("mail.setup returned no runtime")?;
     let cfg = cli.config().await?;
-    let accounts = cfg.adapters.get(ADAPTER).and_then(|a| a.settings.get("accounts").cloned()).unwrap_or_else(|| json!([]));
+    let accounts = cfg
+        .adapters
+        .get(ADAPTER)
+        .and_then(|a| a.settings.get("accounts").cloned())
+        .unwrap_or_else(|| json!([]));
     let spec = ServiceSpec {
         name: SERVICE.into(),
         node: node.clone(),
@@ -182,14 +228,33 @@ async fn setup(cli: &Cli, bin: Option<String>, listen: String, print: bool, json
     crate::edit(
         cli,
         vec![
-            EditOp::Set { path: vec!["services".into(), SERVICE.into()], value: serde_json::to_value(&spec)? },
-            EditOp::Set { path: vec!["adapters".into(), ADAPTER.into()], value: serde_json::to_value(&ac)? },
+            EditOp::Set {
+                path: vec!["services".into(), SERVICE.into()],
+                value: serde_json::to_value(&spec)?,
+            },
+            EditOp::Set {
+                path: vec!["adapters".into(), ADAPTER.into()],
+                value: serde_json::to_value(&ac)?,
+            },
         ],
         format!("mail service on {node}"),
     )
     .await?;
-    println!("orbit-mail installed on {node} ({}) and started: {}", spec.runtime.kind(), s(&r["unit_path"]));
-    println!("  binary {} · API http://{listen} · token in secret `{}` on {node}{}", s(&r["bin"]), s(&r["token_secret"]), if r["token_created"] == true { " (new)" } else { "" });
+    println!(
+        "orbit-mail installed on {node} ({}) and started: {}",
+        spec.runtime.kind(),
+        s(&r["unit_path"])
+    );
+    println!(
+        "  binary {} · API http://{listen} · token in secret `{}` on {node}{}",
+        s(&r["bin"]),
+        s(&r["token_secret"]),
+        if r["token_created"] == true {
+            " (new)"
+        } else {
+            ""
+        }
+    );
     println!("  logs: {}  (or `orbit logs mail`)", s(&r["logs"]));
     println!("registered service `mail` and adapter `mail` on {node}. Next: orbit mail account add you@gmail.com");
     Ok(())
@@ -198,10 +263,14 @@ async fn setup(cli: &Cli, bin: Option<String>, listen: String, print: bool, json
 fn read_password(stdin: bool, prompt: &str) -> Result<String> {
     let pw = if stdin {
         let mut line = String::new();
-        std::io::stdin().lock().read_line(&mut line).context("reading the password from stdin")?;
+        std::io::stdin()
+            .lock()
+            .read_line(&mut line)
+            .context("reading the password from stdin")?;
         line.trim_end_matches(['\r', '\n']).to_string()
     } else {
-        rpassword::prompt_password(prompt).context("reading the password (no TTY? use --password-stdin)")?
+        rpassword::prompt_password(prompt)
+            .context("reading the password (no TTY? use --password-stdin)")?
     };
     if pw.is_empty() {
         bail!("empty password");
@@ -210,8 +279,16 @@ fn read_password(stdin: bool, prompt: &str) -> Result<String> {
 }
 
 fn open_browser(url: &str) {
-    let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = std::process::Command::new(cmd).arg(url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+    let cmd = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(cmd)
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 }
 
 fn is_gmail_address(email: &str) -> bool {
@@ -226,9 +303,12 @@ async fn account_add(cli: &Cli, a: AccountAdd) -> Result<()> {
     }
     let cfg = cli.config().await?;
     let node = mail_node(&cfg)?;
-    let gmail = a.gmail || (a.imap.is_none() && (is_gmail_address(&email) || a.app_password || a.oauth));
+    let gmail =
+        a.gmail || (a.imap.is_none() && (is_gmail_address(&email) || a.app_password || a.oauth));
     if !gmail && a.imap.is_none() {
-        bail!("{email} is not a Gmail address: pass --gmail (Google Workspace) or --imap HOST[:PORT]");
+        bail!(
+            "{email} is not a Gmail address: pass --gmail (Google Workspace) or --imap HOST[:PORT]"
+        );
     }
     if a.oauth && !gmail {
         bail!("--oauth is only supported for Gmail; use --password for generic IMAP");
@@ -251,7 +331,13 @@ async fn account_add(cli: &Cli, a: AccountAdd) -> Result<()> {
     };
     let (host, port) = match &a.imap {
         Some(hp) => match hp.rsplit_once(':') {
-            Some((h, p)) => (Some(h.to_string()), Some(p.parse::<u16>().with_context(|| format!("bad port in {hp}"))?)),
+            Some((h, p)) => (
+                Some(h.to_string()),
+                Some(
+                    p.parse::<u16>()
+                        .with_context(|| format!("bad port in {hp}"))?,
+                ),
+            ),
             None => (Some(hp.clone()), None),
         },
         None => (None, None),
@@ -266,7 +352,11 @@ async fn account_add(cli: &Cli, a: AccountAdd) -> Result<()> {
     let mut spec = AccountSpec {
         id: id.clone(),
         email: email.clone(),
-        provider: if gmail { Provider::Gmail } else { Provider::Imap },
+        provider: if gmail {
+            Provider::Gmail
+        } else {
+            Provider::Imap
+        },
         host,
         port,
         tls: Some(tls),
@@ -284,10 +374,14 @@ async fn account_add(cli: &Cli, a: AccountAdd) -> Result<()> {
     let creds = match auth {
         AuthKind::Oauth => {
             let (file_id, client_secret) = match &a.client_secret_file {
-                Some(f) => orbit_mail::oauth::parse_client_file(&std::fs::read_to_string(f).with_context(|| format!("reading {f}"))?),
+                Some(f) => orbit_mail::oauth::parse_client_file(
+                    &std::fs::read_to_string(f).with_context(|| format!("reading {f}"))?,
+                ),
                 None => (None, String::new()),
             };
-            let client_id = a.client_id.clone().or(file_id).ok_or_else(|| anyhow!("--oauth needs --client-id (or the client JSON as --client-secret-file)"))?;
+            let client_id = a.client_id.clone().or(file_id).ok_or_else(|| {
+                anyhow!("--oauth needs --client-id (or the client JSON as --client-secret-file)")
+            })?;
             let token_url = a.oauth_token_url.clone().unwrap_or_default();
             eprintln!("Opening Google's consent page. If no browser opens, visit this URL:");
             let t = orbit_mail::oauth::installed_app_flow(&client_id, &client_secret, &email, &token_url, Duration::from_secs(300), |u| {
@@ -296,19 +390,37 @@ async fn account_add(cli: &Cli, a: AccountAdd) -> Result<()> {
                 open_browser(u);
             })
             .await?;
-            secrets.insert(format!("mail_{id}_oauth_refresh"), json!(t.refresh_token.clone().unwrap_or_default()));
-            secrets.insert(format!("mail_{id}_oauth_client_secret"), json!(client_secret));
-            spec.oauth = Some(OAuthCreds { client_id: client_id.clone(), client_secret, refresh_token: t.refresh_token.unwrap_or_default(), token_url });
+            secrets.insert(
+                format!("mail_{id}_oauth_refresh"),
+                json!(t.refresh_token.clone().unwrap_or_default()),
+            );
+            secrets.insert(
+                format!("mail_{id}_oauth_client_secret"),
+                json!(client_secret),
+            );
+            spec.oauth = Some(OAuthCreds {
+                client_id: client_id.clone(),
+                client_secret,
+                refresh_token: t.refresh_token.unwrap_or_default(),
+                token_url,
+            });
             Creds::AccessToken(t.access_token)
         }
         AuthKind::AppPassword | AuthKind::Password => {
-            let what = if auth == AuthKind::AppPassword { "Gmail app password" } else { "IMAP password" };
+            let what = if auth == AuthKind::AppPassword {
+                "Gmail app password"
+            } else {
+                "IMAP password"
+            };
             let mut pw = read_password(a.password_stdin, &format!("{what} for {email}: "))?;
             if auth == AuthKind::AppPassword {
                 // Google shows app passwords as "abcd efgh ijkl mnop"; the spaces are not part of it.
                 pw.retain(|c| !c.is_whitespace());
                 if pw.len() != 16 {
-                    eprintln!("note: Gmail app passwords have 16 letters; this one has {}", pw.len());
+                    eprintln!(
+                        "note: Gmail app passwords have 16 letters; this one has {}",
+                        pw.len()
+                    );
                 }
             }
             secrets.insert(format!("mail_{id}_password"), json!(pw.clone()));
@@ -338,8 +450,12 @@ async fn account_add(cli: &Cli, a: AccountAdd) -> Result<()> {
     }
 
     // Secrets go to the node that runs orbit-mail; the definition into the config.
-    let conn = cli.node_conn(&node).await.with_context(|| format!("storing the credentials needs the mail node {node} online"))?;
-    conn.rpc("mail.set_secrets", json!({ "secrets": secrets })).await?;
+    let conn = cli
+        .node_conn(&node)
+        .await
+        .with_context(|| format!("storing the credentials needs the mail node {node} online"))?;
+    conn.rpc("mail.set_secrets", json!({ "secrets": secrets }))
+        .await?;
     let mut def = json!({
         "id": id, "email": email, "provider": if gmail { "gmail" } else { "imap" },
         "auth": match auth { AuthKind::Oauth => "oauth", AuthKind::AppPassword => "app_password", AuthKind::Password => "password" },
@@ -353,7 +469,14 @@ async fn account_add(cli: &Cli, a: AccountAdd) -> Result<()> {
         o.insert("port".into(), json!(p));
     }
     if tls != TlsMode::Tls {
-        o.insert("tls".into(), json!(if tls == TlsMode::Starttls { "starttls" } else { "none" }));
+        o.insert(
+            "tls".into(),
+            json!(if tls == TlsMode::Starttls {
+                "starttls"
+            } else {
+                "none"
+            }),
+        );
     }
     if let Some(d) = spec.light_days {
         o.insert("light_days".into(), json!(d));
@@ -373,14 +496,30 @@ async fn account_add(cli: &Cli, a: AccountAdd) -> Result<()> {
             o.insert("oauth_token_url".into(), json!(oa.token_url));
         }
     }
-    let mut list: Vec<Value> = cfg.adapters.get(ADAPTER).and_then(|a| a.settings.get("accounts")).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let mut list: Vec<Value> = cfg
+        .adapters
+        .get(ADAPTER)
+        .and_then(|a| a.settings.get("accounts"))
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
     let replaced = list.iter().any(|x| x["id"] == json!(id));
     list.retain(|x| x["id"] != json!(id));
     list.push(def);
     crate::edit(
         cli,
-        vec![EditOp::Set { path: vec!["adapters".into(), ADAPTER.into(), "settings".into(), "accounts".into()], value: Value::Array(list) }],
-        format!("{} mail account {id}", if replaced { "update" } else { "add" }),
+        vec![EditOp::Set {
+            path: vec![
+                "adapters".into(),
+                ADAPTER.into(),
+                "settings".into(),
+                "accounts".into(),
+            ],
+            value: Value::Array(list),
+        }],
+        format!(
+            "{} mail account {id}",
+            if replaced { "update" } else { "add" }
+        ),
     )
     .await?;
     println!(
@@ -395,7 +534,12 @@ async fn account_add(cli: &Cli, a: AccountAdd) -> Result<()> {
 async fn account_rm(cli: &Cli, id: &str) -> Result<()> {
     let cfg = cli.config().await?;
     let node = mail_node(&cfg)?;
-    let mut list: Vec<Value> = cfg.adapters.get(ADAPTER).and_then(|a| a.settings.get("accounts")).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let mut list: Vec<Value> = cfg
+        .adapters
+        .get(ADAPTER)
+        .and_then(|a| a.settings.get("accounts"))
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
     let before = list.len();
     list.retain(|x| x["id"] != json!(id));
     if list.len() == before {
@@ -403,11 +547,23 @@ async fn account_rm(cli: &Cli, id: &str) -> Result<()> {
     }
     crate::edit(
         cli,
-        vec![EditOp::Set { path: vec!["adapters".into(), ADAPTER.into(), "settings".into(), "accounts".into()], value: Value::Array(list) }],
+        vec![EditOp::Set {
+            path: vec![
+                "adapters".into(),
+                ADAPTER.into(),
+                "settings".into(),
+                "accounts".into(),
+            ],
+            value: Value::Array(list),
+        }],
         format!("remove mail account {id}"),
     )
     .await?;
-    let names = vec![format!("mail_{id}_password"), format!("mail_{id}_oauth_refresh"), format!("mail_{id}_oauth_client_secret")];
+    let names = vec![
+        format!("mail_{id}_password"),
+        format!("mail_{id}_oauth_refresh"),
+        format!("mail_{id}_oauth_client_secret"),
+    ];
     match cli.node_conn(&node).await {
         Ok(conn) => {
             conn.rpc("mail.set_secrets", json!({ "remove": names })).await?;
@@ -441,7 +597,10 @@ async fn accounts(cli: &Cli, json_out: bool) -> Result<()> {
         .unwrap_or_default()
         .iter()
         .map(|a| {
-            let (done, total) = (a["progress"]["done"].as_u64().unwrap_or(0), a["progress"]["total"].as_u64().unwrap_or(0));
+            let (done, total) = (
+                a["progress"]["done"].as_u64().unwrap_or(0),
+                a["progress"]["total"].as_u64().unwrap_or(0),
+            );
             let progress = match (done * 100).checked_div(total) {
                 Some(pct) => format!("{done}/{total} ({pct}%)"),
                 None => format!("{done}"),
@@ -462,11 +621,29 @@ async fn accounts(cli: &Cli, json_out: bool) -> Result<()> {
         println!("no mail accounts: orbit mail account add you@gmail.com");
         return Ok(());
     }
-    table(&["ID", "EMAIL", "MODE", "STATE", "PROGRESS", "MESSAGES", "LAST SYNC", "ERROR"], rows);
+    table(
+        &[
+            "ID",
+            "EMAIL",
+            "MODE",
+            "STATE",
+            "PROGRESS",
+            "MESSAGES",
+            "LAST SYNC",
+            "ERROR",
+        ],
+        rows,
+    );
     Ok(())
 }
 
-async fn search(cli: &Cli, q: &str, account: Option<String>, limit: u64, json_out: bool) -> Result<()> {
+async fn search(
+    cli: &Cli,
+    q: &str,
+    account: Option<String>,
+    limit: u64,
+    json_out: bool,
+) -> Result<()> {
     if q.trim().is_empty() {
         bail!("empty query");
     }
@@ -483,13 +660,39 @@ async fn search(cli: &Cli, q: &str, account: Option<String>, limit: u64, json_ou
     let rows: Vec<Vec<String>> = hits
         .iter()
         .map(|h| {
-            let date = h["date_ms"].as_i64().and_then(chrono::DateTime::from_timestamp_millis).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
-            let from = if s(&h["from_name"]).is_empty() { s(&h["from"]) } else { s(&h["from_name"]) };
-            vec![date, from.chars().take(28).collect(), s(&h["subject"]).chars().take(60).collect(), s(&h["source"]), s(&h["id"])]
+            let date = h["date_ms"]
+                .as_i64()
+                .and_then(chrono::DateTime::from_timestamp_millis)
+                .map(|d| {
+                    d.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            let from = if s(&h["from_name"]).is_empty() {
+                s(&h["from"])
+            } else {
+                s(&h["from_name"])
+            };
+            vec![
+                date,
+                from.chars().take(28).collect(),
+                s(&h["subject"]).chars().take(60).collect(),
+                s(&h["source"]),
+                s(&h["id"]),
+            ]
         })
         .collect();
     table(&["DATE", "FROM", "SUBJECT", "SOURCE", "ID"], rows);
-    let note = if r["fuzzy"] == true { " (typo-tolerant match)" } else { "" };
-    println!("{} of {} shown{note}. Read one: orbit call mail.get '{{\"id\":\"<ID>\"}}'", hits.len(), r["total"]);
+    let note = if r["fuzzy"] == true {
+        " (typo-tolerant match)"
+    } else {
+        ""
+    };
+    println!(
+        "{} of {} shown{note}. Read one: orbit call mail.get '{{\"id\":\"<ID>\"}}'",
+        hits.len(),
+        r["total"]
+    );
     Ok(())
 }

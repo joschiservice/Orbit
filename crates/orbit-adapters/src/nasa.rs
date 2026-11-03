@@ -31,13 +31,15 @@
 //! refresh a background job asks `llm.chat` (quick tier) once per image for one plain
 //! sentence and caches the answer in `index.json`.
 
-use crate::common::{self, intent, json_response, map_reqwest, map_status, parse_input, strip_tags, truncate_chars};
+use crate::common::{
+    self, intent, json_response, map_reqwest, map_status, parse_input, strip_tags, truncate_chars,
+};
 use async_trait::async_trait;
 use base64::Engine;
 use chrono::{Datelike, NaiveDate};
 use orbit_core::{
-    now_ms, Adapter, AdapterContext, AdapterFactory, ChatMessage, ChatRequest, ChatResponse, Glance, IntentCtx, IntentDef,
-    OrbitError, Permission, Result, Tier,
+    now_ms, Adapter, AdapterContext, AdapterFactory, ChatMessage, ChatRequest, ChatResponse,
+    Glance, IntentCtx, IntentDef, OrbitError, Permission, Result, Tier,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -48,8 +50,14 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 pub const KIND: &str = "nasa";
-pub const DEFAULT_QUERIES: &[&str] =
-    &["webb nebula", "hubble galaxy", "earth from iss", "aurora iss", "mars perseverance", "saturn cassini"];
+pub const DEFAULT_QUERIES: &[&str] = &[
+    "webb nebula",
+    "hubble galaxy",
+    "earth from iss",
+    "aurora iss",
+    "mars perseverance",
+    "saturn cassini",
+];
 pub const DEFAULT_APOD_URL: &str = "https://api.nasa.gov/planetary/apod";
 pub const DEFAULT_LIBRARY_URL: &str = "https://images-api.nasa.gov";
 pub const DEFAULT_ROTATION_SIZE: usize = 12;
@@ -76,8 +84,12 @@ const SEEN_MAX: usize = 1000;
 pub struct NasaFactory;
 
 impl AdapterFactory for NasaFactory {
-    fn kind(&self) -> &str { KIND }
-    fn build(&self, ctx: AdapterContext) -> anyhow::Result<Arc<dyn Adapter>> { Ok(NasaAdapter::new(ctx)?) }
+    fn kind(&self) -> &str {
+        KIND
+    }
+    fn build(&self, ctx: AdapterContext) -> anyhow::Result<Arc<dyn Adapter>> {
+        Ok(NasaAdapter::new(ctx)?)
+    }
 }
 
 /// One cached image (the `NasaImage` of ARCHITECTURE.md "Ambient mode").
@@ -125,7 +137,9 @@ struct Index {
 }
 
 impl Index {
-    fn contains(&self, id: &str) -> bool { self.images.iter().any(|e| e.image.id == id) }
+    fn contains(&self, id: &str) -> bool {
+        self.images.iter().any(|e| e.image.id == id)
+    }
 }
 
 struct Processed {
@@ -164,7 +178,9 @@ pub struct NasaAdapter {
     variants: Mutex<VecDeque<((String, u32), Variant)>>,
 }
 
-fn today() -> NaiveDate { chrono::Local::now().date_naive() }
+fn today() -> NaiveDate {
+    chrono::Local::now().date_naive()
+}
 
 impl NasaAdapter {
     pub fn new(ctx: AdapterContext) -> anyhow::Result<Arc<Self>> {
@@ -175,18 +191,45 @@ impl NasaAdapter {
             .filter(|k| !k.is_empty())
             .unwrap_or_else(|| "DEMO_KEY".into());
         let queries: Vec<String> = match s.get("queries") {
-            Some(Value::Array(a)) => a.iter().filter_map(|q| q.as_str()).map(|q| q.trim().to_string()).filter(|q| !q.is_empty()).collect(),
-            Some(Value::String(q)) => q.split(',').map(|q| q.trim().to_string()).filter(|q| !q.is_empty()).collect(),
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(|q| q.as_str())
+                .map(|q| q.trim().to_string())
+                .filter(|q| !q.is_empty())
+                .collect(),
+            Some(Value::String(q)) => q
+                .split(',')
+                .map(|q| q.trim().to_string())
+                .filter(|q| !q.is_empty())
+                .collect(),
             _ => vec![],
         };
-        let queries = if queries.is_empty() { DEFAULT_QUERIES.iter().map(|q| q.to_string()).collect() } else { queries };
-        let rotation_size = common::settings_u64(s, "rotation_size").unwrap_or(DEFAULT_ROTATION_SIZE as u64).clamp(1, 500) as usize;
-        let max_dim = common::settings_u64(s, "max_dim").unwrap_or(DEFAULT_MAX_DIM as u64).clamp(256, 16384) as u32;
-        let apod_url = common::base_url(&common::settings_str(s, "apod_url").unwrap_or_else(|| DEFAULT_APOD_URL.into()), "nasa")?;
-        let library_url =
-            common::base_url(&common::settings_str(s, "library_url").unwrap_or_else(|| DEFAULT_LIBRARY_URL.into()), "nasa")?;
-        let startup_delay = Duration::from_secs(common::settings_u64(s, "startup_delay_secs").unwrap_or(60));
-        let max_download = (common::settings_u64(s, "max_download_mb").unwrap_or(25).max(1) as usize) * 1024 * 1024;
+        let queries = if queries.is_empty() {
+            DEFAULT_QUERIES.iter().map(|q| q.to_string()).collect()
+        } else {
+            queries
+        };
+        let rotation_size = common::settings_u64(s, "rotation_size")
+            .unwrap_or(DEFAULT_ROTATION_SIZE as u64)
+            .clamp(1, 500) as usize;
+        let max_dim = common::settings_u64(s, "max_dim")
+            .unwrap_or(DEFAULT_MAX_DIM as u64)
+            .clamp(256, 16384) as u32;
+        let apod_url = common::base_url(
+            &common::settings_str(s, "apod_url").unwrap_or_else(|| DEFAULT_APOD_URL.into()),
+            "nasa",
+        )?;
+        let library_url = common::base_url(
+            &common::settings_str(s, "library_url").unwrap_or_else(|| DEFAULT_LIBRARY_URL.into()),
+            "nasa",
+        )?;
+        let startup_delay =
+            Duration::from_secs(common::settings_u64(s, "startup_delay_secs").unwrap_or(60));
+        let max_download = (common::settings_u64(s, "max_download_mb")
+            .unwrap_or(25)
+            .max(1) as usize)
+            * 1024
+            * 1024;
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(15))
@@ -215,17 +258,30 @@ impl NasaAdapter {
     }
 
     /// Cache directory (`<cache_dir>/<instance id>`).
-    pub fn dir(&self) -> &Path { &self.dir }
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
 
     /// The cached images, newest first.
-    pub fn rotation(&self) -> Vec<NasaImage> { self.index.lock().unwrap().images.iter().map(|e| e.image.clone()).collect() }
+    pub fn rotation(&self) -> Vec<NasaImage> {
+        self.index
+            .lock()
+            .unwrap()
+            .images
+            .iter()
+            .map(|e| e.image.clone())
+            .collect()
+    }
 
     /// Today's APOD if it is cached (dated today or yesterday, APOD days follow US time),
     /// else the newest library pick, else the newest image.
     pub fn today(&self) -> Option<NasaImage> {
         let idx = self.index.lock().unwrap();
         let t = today();
-        let recent = [t.to_string(), t.pred_opt().map(|d| d.to_string()).unwrap_or_default()];
+        let recent = [
+            t.to_string(),
+            t.pred_opt().map(|d| d.to_string()).unwrap_or_default(),
+        ];
         idx.images
             .iter()
             .find(|e| e.image.source == "apod" && recent.contains(&e.image.date))
@@ -241,7 +297,9 @@ impl NasaAdapter {
         Ok(())
     }
 
-    fn file_of(&self, id: &str) -> PathBuf { self.dir.join(format!("{id}.jpg")) }
+    fn file_of(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.jpg"))
+    }
 
     /// Daily refresh. Parts that already succeeded today are skipped unless `force`.
     /// Fact generation is started in the background afterwards.
@@ -312,7 +370,10 @@ impl NasaAdapter {
         };
         for id in &removed {
             let _ = tokio::fs::remove_file(self.file_of(id)).await;
-            self.variants.lock().unwrap().retain(|((vid, _), _)| vid != id);
+            self.variants
+                .lock()
+                .unwrap()
+                .retain(|((vid, _), _)| vid != id);
             tracing::debug!(id = %id, "nasa: pruned");
         }
         if let Err(e) = self.save_index() {
@@ -339,11 +400,23 @@ impl NasaAdapter {
         let v = json_response("nasa", resp).await?;
         let media = v.get("media_type").and_then(Value::as_str).unwrap_or("");
         if media != "image" {
-            tracing::info!(media_type = media, "nasa: today's APOD is not a still image, skipping");
+            tracing::info!(
+                media_type = media,
+                "nasa: today's APOD is not a still image, skipping"
+            );
             return Ok(None);
         }
-        let date = v.get("date").and_then(Value::as_str).unwrap_or("").trim().to_string();
-        let date = if NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_ok() { date } else { today().to_string() };
+        let date = v
+            .get("date")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let date = if NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_ok() {
+            date
+        } else {
+            today().to_string()
+        };
         let id = format!("apod-{date}");
         {
             // Cached, or picked before and pruned since (forced refreshes).
@@ -352,8 +425,12 @@ impl NasaAdapter {
                 return Ok(None);
             }
         }
-        let urls: Vec<String> =
-            ["hdurl", "url"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).map(|u| u.trim().to_string()).filter(|u| !u.is_empty()).collect();
+        let urls: Vec<String> = ["hdurl", "url"]
+            .iter()
+            .filter_map(|k| v.get(*k).and_then(Value::as_str))
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty())
+            .collect();
         if urls.is_empty() {
             return Err(OrbitError::internal("nasa: APOD response has no image url"));
         }
@@ -364,10 +441,14 @@ impl NasaAdapter {
                     raw = Some(b);
                     break;
                 }
-                None => tracing::info!(url = %u, "nasa: APOD image over the download cap, trying the next size"),
+                None => {
+                    tracing::info!(url = %u, "nasa: APOD image over the download cap, trying the next size")
+                }
             }
         }
-        let raw = raw.ok_or_else(|| OrbitError::unavailable("nasa: APOD image is larger than the download cap"))?;
+        let raw = raw.ok_or_else(|| {
+            OrbitError::unavailable("nasa: APOD image is larger than the download cap")
+        })?;
         let p = self.process(raw, self.max_dim).await?;
         let explanation = clean_text(v.get("explanation").and_then(Value::as_str).unwrap_or(""));
         let title = clean_text(v.get("title").and_then(Value::as_str).unwrap_or(""));
@@ -377,7 +458,11 @@ impl NasaAdapter {
             date,
             credit: apod_credit(&v),
             fact: fallback_fact(&explanation, &title),
-            title: if title.is_empty() { "Astronomy Picture of the Day".into() } else { title },
+            title: if title.is_empty() {
+                "Astronomy Picture of the Day".into()
+            } else {
+                title
+            },
             explanation,
             ..Default::default()
         };
@@ -385,7 +470,8 @@ impl NasaAdapter {
     }
 
     async fn refresh_library(&self, day: NaiveDate) -> Result<Option<Entry>> {
-        let query = &self.queries[(day.num_days_from_ce().unsigned_abs() as usize) % self.queries.len()];
+        let query =
+            &self.queries[(day.num_days_from_ce().unsigned_abs() as usize) % self.queries.len()];
         let resp = self
             .http
             .get(format!("{}/search", self.library_url))
@@ -395,15 +481,25 @@ impl NasaAdapter {
             .await
             .map_err(|e| map_reqwest("nasa", e))?;
         let v = json_response("nasa", resp).await?;
-        let items = v.pointer("/collection/items").and_then(Value::as_array).cloned().unwrap_or_default();
+        let items = v
+            .pointer("/collection/items")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let candidates: Vec<Value> = {
             let idx = self.index.lock().unwrap();
             items
                 .iter()
                 .filter_map(|it| it.pointer("/data/0").cloned())
-                .filter(|d| d.get("media_type").and_then(Value::as_str).is_none_or(|m| m == "image"))
                 .filter(|d| {
-                    let Some(nid) = d.get("nasa_id").and_then(Value::as_str) else { return false };
+                    d.get("media_type")
+                        .and_then(Value::as_str)
+                        .is_none_or(|m| m == "image")
+                })
+                .filter(|d| {
+                    let Some(nid) = d.get("nasa_id").and_then(Value::as_str) else {
+                        return false;
+                    };
                     let id = library_id(nid);
                     !idx.contains(&id) && !idx.seen.contains(&id)
                 })
@@ -417,7 +513,11 @@ impl NasaAdapter {
         let mut fallback: Option<(Value, Processed)> = None;
         let mut last_err = None;
         for d in candidates {
-            let nasa_id = d.get("nasa_id").and_then(Value::as_str).unwrap_or_default().to_string();
+            let nasa_id = d
+                .get("nasa_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             let raw = match self.library_download(&nasa_id).await {
                 Ok(Some(r)) => r,
                 Ok(None) => {
@@ -464,7 +564,10 @@ impl NasaAdapter {
         let nasa_id = d.get("nasa_id").and_then(Value::as_str).unwrap_or_default();
         let title = clean_text(d.get("title").and_then(Value::as_str).unwrap_or(""));
         let explanation = clean_text(&strip_tags(
-            d.get("description").and_then(Value::as_str).or_else(|| d.get("description_508").and_then(Value::as_str)).unwrap_or(""),
+            d.get("description")
+                .and_then(Value::as_str)
+                .or_else(|| d.get("description_508").and_then(Value::as_str))
+                .unwrap_or(""),
         ));
         let image = NasaImage {
             id: library_id(nasa_id),
@@ -472,7 +575,11 @@ impl NasaAdapter {
             date: day.to_string(),
             credit: library_credit(d),
             fact: fallback_fact(&explanation, &title),
-            title: if title.is_empty() { nasa_id.to_string() } else { title },
+            title: if title.is_empty() {
+                nasa_id.to_string()
+            } else {
+                title
+            },
             explanation,
             ..Default::default()
         };
@@ -482,25 +589,44 @@ impl NasaAdapter {
     /// The asset list of a library item → best JPEG/PNG (`~orig`, then `~large`).
     /// `Ok(None)`: no usable size under the download cap.
     async fn library_download(&self, nasa_id: &str) -> Result<Option<Vec<u8>>> {
-        let mut u = url::Url::parse(&self.library_url).map_err(|e| OrbitError::internal(format!("nasa: {e}")))?;
-        u.path_segments_mut().map_err(|_| OrbitError::internal("nasa: bad library_url"))?.pop_if_empty().push("asset").push(nasa_id);
-        let resp = self.http.get(u).timeout(API_TIMEOUT).send().await.map_err(|e| map_reqwest("nasa", e))?;
+        let mut u = url::Url::parse(&self.library_url)
+            .map_err(|e| OrbitError::internal(format!("nasa: {e}")))?;
+        u.path_segments_mut()
+            .map_err(|_| OrbitError::internal("nasa: bad library_url"))?
+            .pop_if_empty()
+            .push("asset")
+            .push(nasa_id);
+        let resp = self
+            .http
+            .get(u)
+            .timeout(API_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| map_reqwest("nasa", e))?;
         let v = json_response("nasa", resp).await?;
         let hrefs: Vec<String> = v
             .pointer("/collection/items")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|i| i.get("href").and_then(Value::as_str)).map(String::from).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|i| i.get("href").and_then(Value::as_str))
+                    .map(String::from)
+                    .collect()
+            })
             .unwrap_or_default();
         for size in ["~orig.", "~large."] {
             let Some(href) = hrefs.iter().find(|h| {
                 let l = h.to_ascii_lowercase();
-                l.contains(size) && (l.ends_with(".jpg") || l.ends_with(".jpeg") || l.ends_with(".png"))
+                l.contains(size)
+                    && (l.ends_with(".jpg") || l.ends_with(".jpeg") || l.ends_with(".png"))
             }) else {
                 continue;
             };
             match self.download(&upgrade_https(href)).await? {
                 Some(b) => return Ok(Some(b)),
-                None => tracing::info!(href = %href, "nasa: over the download cap, trying a smaller size"),
+                None => {
+                    tracing::info!(href = %href, "nasa: over the download cap, trying a smaller size")
+                }
             }
         }
         Ok(None)
@@ -508,13 +634,21 @@ impl NasaAdapter {
 
     /// GET a file, capped at `max_download` bytes (`Ok(None)` when it is larger).
     async fn download(&self, url: &str) -> Result<Option<Vec<u8>>> {
-        let mut resp = self.http.get(url).send().await.map_err(|e| map_reqwest("nasa", e))?;
+        let mut resp = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| map_reqwest("nasa", e))?;
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
             return Err(map_status("nasa", status, &body));
         }
-        if resp.content_length().is_some_and(|n| n as usize > self.max_download) {
+        if resp
+            .content_length()
+            .is_some_and(|n| n as usize > self.max_download)
+        {
             return Ok(None);
         }
         let mut out = Vec::new();
@@ -542,9 +676,15 @@ impl NasaAdapter {
         image.sha256 = hex::encode(sha2::Sha256::digest(&p.jpeg));
         let path = self.file_of(&image.id);
         let jpeg = p.jpeg;
-        tokio::task::spawn_blocking(move || write_atomic(&path, &jpeg)).await.map_err(|e| OrbitError::internal(e.to_string()))??;
+        tokio::task::spawn_blocking(move || write_atomic(&path, &jpeg))
+            .await
+            .map_err(|e| OrbitError::internal(e.to_string()))??;
         tracing::info!(id = %image.id, w = image.width, h = image.height, bytes = image.bytes, "nasa: stored image");
-        Ok(Entry { image, added_ms: now_ms(), fact_tried: false })
+        Ok(Entry {
+            image,
+            added_ms: now_ms(),
+            fact_tried: false,
+        })
     }
 
     fn spawn_facts(&self) {
@@ -577,12 +717,21 @@ impl NasaAdapter {
         for img in todo {
             match tokio::time::timeout(LLM_TIMEOUT, self.llm_fact(&img)).await {
                 Ok(Ok(fact)) => {
-                    if let Some(e) = self.index.lock().unwrap().images.iter_mut().find(|e| e.image.id == img.id) {
+                    if let Some(e) = self
+                        .index
+                        .lock()
+                        .unwrap()
+                        .images
+                        .iter_mut()
+                        .find(|e| e.image.id == img.id)
+                    {
                         e.image.fact = fact;
                         n += 1;
                     }
                 }
-                Ok(Err(e)) => tracing::debug!(id = %img.id, "nasa: no model fact ({}), keeping the explanation's first sentence", e.message),
+                Ok(Err(e)) => {
+                    tracing::debug!(id = %img.id, "nasa: no model fact ({}), keeping the explanation's first sentence", e.message)
+                }
                 Err(_) => tracing::debug!(id = %img.id, "nasa: model fact timed out"),
             }
         }
@@ -612,7 +761,11 @@ impl NasaAdapter {
             max_tokens: Some(120),
             ..Default::default()
         };
-        let out = self.ctx.invoker.invoke(IntentCtx::system(), "llm.chat", serde_json::to_value(req)?).await?;
+        let out = self
+            .ctx
+            .invoker
+            .invoke(IntentCtx::system(), "llm.chat", serde_json::to_value(req)?)
+            .await?;
         let resp: ChatResponse = serde_json::from_value(out)?;
         clean_fact(&resp.content).ok_or_else(|| OrbitError::internal("nasa: empty model fact"))
     }
@@ -635,11 +788,19 @@ impl NasaAdapter {
         let (w, h, bytes) = match max_dim.map(|d| d.max(16)) {
             Some(d) if d < longest => {
                 let key = (id.to_string(), d);
-                let hit = self.variants.lock().unwrap().iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone());
+                let hit = self
+                    .variants
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| v.clone());
                 match hit {
                     Some(v) => v,
                     None => {
-                        let raw = tokio::fs::read(self.file_of(id)).await.map_err(|e| self.missing(id, e))?;
+                        let raw = tokio::fs::read(self.file_of(id))
+                            .await
+                            .map_err(|e| self.missing(id, e))?;
                         let p = self.process(raw, d).await?;
                         let v: Variant = (p.width, p.height, Arc::new(p.jpeg));
                         let mut cache = self.variants.lock().unwrap();
@@ -652,7 +813,9 @@ impl NasaAdapter {
                 }
             }
             _ => {
-                let raw = tokio::fs::read(self.file_of(id)).await.map_err(|e| self.missing(id, e))?;
+                let raw = tokio::fs::read(self.file_of(id))
+                    .await
+                    .map_err(|e| self.missing(id, e))?;
                 (img.width, img.height, Arc::new(raw))
             }
         };
@@ -670,7 +833,14 @@ impl NasaAdapter {
     }
 
     fn newest_age_ms(&self) -> Option<i64> {
-        self.index.lock().unwrap().images.iter().map(|e| e.added_ms).max().map(|t| now_ms() - t)
+        self.index
+            .lock()
+            .unwrap()
+            .images
+            .iter()
+            .map(|e| e.added_ms)
+            .max()
+            .map(|t| now_ms() - t)
     }
 
     fn due_today(&self) -> bool {
@@ -785,11 +955,14 @@ pub fn nasa_image_schema() -> Value {
 
 fn load_index(dir: &Path) -> Index {
     let path = dir.join("index.json");
-    let Ok(text) = std::fs::read(&path) else { return Index::default() };
+    let Ok(text) = std::fs::read(&path) else {
+        return Index::default();
+    };
     match serde_json::from_slice::<Index>(&text) {
         Ok(mut idx) => {
             // Drop entries whose file vanished.
-            idx.images.retain(|e| dir.join(format!("{}.jpg", e.image.id)).exists());
+            idx.images
+                .retain(|e| dir.join(format!("{}.jpg", e.image.id)).exists());
             idx
         }
         Err(e) => {
@@ -808,32 +981,66 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// Decode, downscale to `max_dim` (longest side) and re-encode as JPEG.
 fn process_image(raw: &[u8], max_dim: u32) -> anyhow::Result<Processed> {
     use image::GenericImageView;
-    let img = image::ImageReader::new(std::io::Cursor::new(raw)).with_guessed_format()?.decode()?;
+    let img = image::ImageReader::new(std::io::Cursor::new(raw))
+        .with_guessed_format()?
+        .decode()?;
     let (ow, oh) = img.dimensions();
-    let img = if ow.max(oh) > max_dim { img.resize(max_dim, max_dim, image::imageops::FilterType::CatmullRom) } else { img };
+    let img = if ow.max(oh) > max_dim {
+        img.resize(max_dim, max_dim, image::imageops::FilterType::CatmullRom)
+    } else {
+        img
+    };
     let rgb = img.to_rgb8();
     let mut jpeg = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY).encode_image(&rgb)?;
-    Ok(Processed { jpeg, width: rgb.width(), height: rgb.height(), orig_width: ow, orig_height: oh })
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+        .encode_image(&rgb)?;
+    Ok(Processed {
+        jpeg,
+        width: rgb.width(),
+        height: rgb.height(),
+        orig_width: ow,
+        orig_height: oh,
+    })
 }
 
 /// Fallback ordering of library candidates: landscape first, then width.
-fn rank(p: &Processed) -> (bool, u32) { (p.orig_width > p.orig_height, p.orig_width) }
+fn rank(p: &Processed) -> (bool, u32) {
+    (p.orig_width > p.orig_height, p.orig_width)
+}
 
 /// `lib-<nasa_id>` with anything but `[A-Za-z0-9_-]` replaced (safe as a file name).
 pub fn library_id(nasa_id: &str) -> String {
-    let s: String = nasa_id.trim().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let s: String = nasa_id
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     format!("lib-{}", truncate_chars(&s, 120))
 }
 
 fn upgrade_https(href: &str) -> String {
     match href.strip_prefix("http://") {
-        Some(rest) if rest.split('/').next().is_some_and(|h| h.ends_with("nasa.gov")) => format!("https://{rest}"),
+        Some(rest)
+            if rest
+                .split('/')
+                .next()
+                .is_some_and(|h| h.ends_with("nasa.gov")) =>
+        {
+            format!("https://{rest}")
+        }
         _ => href.to_string(),
     }
 }
 
-fn clean_text(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
+fn clean_text(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 /// APOD credit: `copyright` when present, else "NASA / APOD".
 pub fn apod_credit(v: &Value) -> String {
@@ -877,11 +1084,16 @@ pub fn first_sentence(text: &str, max: usize) -> String {
             }
             let boundary = match (chars.get(j), chars.get(j + 1)) {
                 (None, _) => true,
-                (Some(' '), Some(c)) => c.is_uppercase() || c.is_ascii_digit() || matches!(c, '"' | '\'' | '“'),
+                (Some(' '), Some(c)) => {
+                    c.is_uppercase() || c.is_ascii_digit() || matches!(c, '"' | '\'' | '“')
+                }
                 _ => false,
             };
             // "U.S." / "e.g." style abbreviations: a single letter before the period.
-            let abbrev = chars[i] == '.' && i >= 1 && chars[i - 1].is_alphabetic() && (i < 2 || !chars[i - 2].is_alphanumeric());
+            let abbrev = chars[i] == '.'
+                && i >= 1
+                && chars[i - 1].is_alphabetic()
+                && (i < 2 || !chars[i - 2].is_alphanumeric());
             if boundary && !abbrev {
                 end = j;
                 break;
@@ -915,7 +1127,11 @@ fn fallback_fact(explanation: &str, title: &str) -> String {
 /// Model output → one clean sentence (first non-empty line, quotes stripped).
 fn clean_fact(s: &str) -> Option<String> {
     let line = s.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let strip = |s: &str| s.trim_matches(|c: char| matches!(c, '"' | '“' | '”' | '*' | '\'' | '`')).trim().to_string();
+    let strip = |s: &str| {
+        s.trim_matches(|c: char| matches!(c, '"' | '“' | '”' | '*' | '\'' | '`'))
+            .trim()
+            .to_string()
+    };
     let f = strip(&first_sentence(&strip(line), 300));
     (!f.is_empty()).then_some(f)
 }
@@ -941,15 +1157,25 @@ struct EmptyIn {}
 
 #[async_trait]
 impl Adapter for NasaAdapter {
-    fn id(&self) -> &str { &self.ctx.id }
-    fn kind(&self) -> &str { KIND }
-    fn intents(&self) -> Vec<IntentDef> { self.defs() }
+    fn id(&self) -> &str {
+        &self.ctx.id
+    }
+    fn kind(&self) -> &str {
+        KIND
+    }
+    fn intents(&self) -> Vec<IntentDef> {
+        self.defs()
+    }
 
     async fn invoke(&self, _ctx: &IntentCtx, intent: &str, input: Value) -> Result<Value> {
         match intent {
             "nasa.today" => {
                 let _: EmptyIn = parse_input(intent, input)?;
-                let img = self.today().ok_or_else(|| OrbitError::unavailable("nasa: no images cached yet (the first refresh is pending)"))?;
+                let img = self.today().ok_or_else(|| {
+                    OrbitError::unavailable(
+                        "nasa: no images cached yet (the first refresh is pending)",
+                    )
+                })?;
                 Ok(serde_json::to_value(img)?)
             }
             "nasa.rotation" => {
@@ -968,17 +1194,27 @@ impl Adapter for NasaAdapter {
                 let _: EmptyIn = parse_input(intent, input)?;
                 let r = self.refresh(true).await;
                 if r.added == 0 && !r.errors.is_empty() {
-                    return Err(OrbitError::unavailable(format!("nasa: refresh failed: {}", r.errors.join("; "))));
+                    return Err(OrbitError::unavailable(format!(
+                        "nasa: refresh failed: {}",
+                        r.errors.join("; ")
+                    )));
                 }
                 Ok(json!({ "added": r.added }))
             }
-            _ => Err(OrbitError::not_found(format!("nasa: unknown intent {intent}"))),
+            _ => Err(OrbitError::not_found(format!(
+                "nasa: unknown intent {intent}"
+            ))),
         }
     }
 
     async fn glance(&self) -> Option<Glance> {
         let mut g = Glance {
-            service: self.ctx.service.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
+            service: self
+                .ctx
+                .service
+                .as_ref()
+                .map(|s| s.name.clone())
+                .unwrap_or_default(),
             adapter: self.ctx.id.clone(),
             title: "NASA image".into(),
             updated_ms: self.index.lock().unwrap().last_refresh_ms,
@@ -989,8 +1225,14 @@ impl Adapter for NasaAdapter {
                 g.level = "ok".into();
                 g.summary = format!("{} · {}", img.title, img.credit);
                 g.metrics = vec![
-                    orbit_core::GlanceMetric { label: "Source".into(), value: img.source.clone() },
-                    orbit_core::GlanceMetric { label: "In rotation".into(), value: self.rotation().len().to_string() },
+                    orbit_core::GlanceMetric {
+                        label: "Source".into(),
+                        value: img.source.clone(),
+                    },
+                    orbit_core::GlanceMetric {
+                        label: "In rotation".into(),
+                        value: self.rotation().len().to_string(),
+                    },
                 ];
             }
             None => {

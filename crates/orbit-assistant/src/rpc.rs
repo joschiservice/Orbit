@@ -12,7 +12,9 @@ pub struct AssistantRpc {
 }
 
 impl AssistantRpc {
-    pub fn new(rt: Arc<AssistantRuntime>) -> Self { AssistantRpc { rt } }
+    pub fn new(rt: Arc<AssistantRuntime>) -> Self {
+        AssistantRpc { rt }
+    }
 }
 
 #[derive(Deserialize)]
@@ -69,22 +71,38 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T> {
     serde_json::from_value(v).map_err(|e| OrbitError::invalid(format!("bad params: {e}")))
 }
 
-fn task_path(id: &str) -> Vec<String> { vec!["tasks".into(), id.into()] }
+fn task_path(id: &str) -> Vec<String> {
+    vec!["tasks".into(), id.into()]
+}
 
 impl AssistantRuntime {
     fn task(&self, id: &str) -> Result<TaskSpec> {
-        self.config().snapshot().tasks.get(id).cloned().ok_or_else(|| OrbitError::not_found(format!("task {id}")))
+        self.config()
+            .snapshot()
+            .tasks
+            .get(id)
+            .cloned()
+            .ok_or_else(|| OrbitError::not_found(format!("task {id}")))
     }
 
     fn write_task(&self, task: &TaskSpec, message: String) -> Result<()> {
-        self.config().edit(ConfigEdit { ops: vec![EditOp::Set { path: task_path(&task.id), value: serde_json::to_value(task)? }], message })
+        self.config().edit(ConfigEdit {
+            ops: vec![EditOp::Set {
+                path: task_path(&task.id),
+                value: serde_json::to_value(task)?,
+            }],
+            message,
+        })
     }
 
     fn set_task_state(&self, id: &str, state: TaskState) -> Result<TaskSpec> {
         let mut t = self.task(id)?;
         t.state = state;
         self.config().edit(ConfigEdit {
-            ops: vec![EditOp::Set { path: vec!["tasks".into(), id.into(), "state".into()], value: serde_json::to_value(state)? }],
+            ops: vec![EditOp::Set {
+                path: vec!["tasks".into(), id.into(), "state".into()],
+                value: serde_json::to_value(state)?,
+            }],
             message: format!("task {}: {:?}", t.title, state).to_lowercase(),
         })?;
         Ok(t)
@@ -97,8 +115,14 @@ impl AssistantRuntime {
             self.scheduler().rearmed(id);
             return Ok(t);
         }
-        let (conv, _) = self.assistant().draft_for_task(id).await?.ok_or_else(|| OrbitError::not_found(format!("task {id}")))?;
-        let mut task = conv.draft_task.ok_or_else(|| OrbitError::not_found(format!("task {id}")))?;
+        let (conv, _) = self
+            .assistant()
+            .draft_for_task(id)
+            .await?
+            .ok_or_else(|| OrbitError::not_found(format!("task {id}")))?;
+        let mut task = conv
+            .draft_task
+            .ok_or_else(|| OrbitError::not_found(format!("task {id}")))?;
         task.state = TaskState::Armed;
         self.write_task(&task, format!("arm task {}", task.title))?;
         self.assistant().mark_draft_armed(&task).await?;
@@ -110,7 +134,8 @@ impl AssistantRuntime {
             return Err(OrbitError::invalid("task id is required"));
         }
         if let orbit_core::Trigger::Cron { expr, tz } = &task.trigger {
-            crate::scheduler::parse_cron(expr).map_err(|e| OrbitError::invalid(format!("invalid cron: {e}")))?;
+            crate::scheduler::parse_cron(expr)
+                .map_err(|e| OrbitError::invalid(format!("invalid cron: {e}")))?;
             if !tz.is_empty() && tz.parse::<chrono_tz::Tz>().is_err() {
                 return Err(OrbitError::invalid(format!("unknown time zone {tz}")));
             }
@@ -162,7 +187,15 @@ impl RpcHandler for AssistantRpc {
         match method {
             "assistant.ask" => {
                 let p: AskParams = parse(params)?;
-                let conv = rt.assistant().ask(&ctx.peer, &p.text, p.conversation_id.as_deref(), p.model.as_deref()).await?;
+                let conv = rt
+                    .assistant()
+                    .ask(
+                        &ctx.peer,
+                        &p.text,
+                        p.conversation_id.as_deref(),
+                        p.model.as_deref(),
+                    )
+                    .await?;
                 Ok(serde_json::to_value(conv)?)
             }
             "assistant.get" => {
@@ -171,7 +204,9 @@ impl RpcHandler for AssistantRpc {
             }
             "assistant.list" => {
                 let p: LimitParams = parse(params)?;
-                Ok(serde_json::to_value(rt.assistant().list(p.limit.unwrap_or(50).min(500)).await?)?)
+                Ok(serde_json::to_value(
+                    rt.assistant().list(p.limit.unwrap_or(50).min(500)).await?,
+                )?)
             }
             "assistant.cancel" => {
                 let p: IdParams = parse(params)?;
@@ -184,11 +219,15 @@ impl RpcHandler for AssistantRpc {
             }
             "approvals.list" => {
                 let p: StateParams = parse(params)?;
-                Ok(serde_json::to_value(rt.approvals().list(p.state.as_deref(), 200).await?)?)
+                Ok(serde_json::to_value(
+                    rt.approvals().list(p.state.as_deref(), 200).await?,
+                )?)
             }
             "approvals.decide" => {
                 let p: DecideParams = parse(params)?;
-                Ok(serde_json::to_value(rt.approvals().decide(&p.id, p.approve, p.remember).await?)?)
+                Ok(serde_json::to_value(
+                    rt.approvals().decide(&p.id, p.approve, p.remember).await?,
+                )?)
             }
             "tasks.list" => {
                 let tasks: Vec<TaskSpec> = rt.config().snapshot().tasks.values().cloned().collect();
@@ -200,7 +239,9 @@ impl RpcHandler for AssistantRpc {
             }
             "tasks.pause" => {
                 let p: IdParams = parse(params)?;
-                Ok(serde_json::to_value(rt.set_task_state(&p.id, TaskState::Paused)?)?)
+                Ok(serde_json::to_value(
+                    rt.set_task_state(&p.id, TaskState::Paused)?,
+                )?)
             }
             "tasks.resume" => {
                 let p: IdParams = parse(params)?;
@@ -211,7 +252,12 @@ impl RpcHandler for AssistantRpc {
             "tasks.delete" => {
                 let p: IdParams = parse(params)?;
                 rt.task(&p.id)?;
-                rt.config().edit(ConfigEdit { ops: vec![EditOp::Delete { path: task_path(&p.id) }], message: format!("delete task {}", p.id) })?;
+                rt.config().edit(ConfigEdit {
+                    ops: vec![EditOp::Delete {
+                        path: task_path(&p.id),
+                    }],
+                    message: format!("delete task {}", p.id),
+                })?;
                 rt.db().delete_task_state(&p.id).await?;
                 Ok(json!({}))
             }
@@ -221,11 +267,19 @@ impl RpcHandler for AssistantRpc {
             }
             "tasks.runs" => {
                 let p: RunsParams = parse(params)?;
-                Ok(serde_json::to_value(rt.db().list_runs(&p.id, p.limit.unwrap_or(50).min(1000)).await?)?)
+                Ok(serde_json::to_value(
+                    rt.db()
+                        .list_runs(&p.id, p.limit.unwrap_or(50).min(1000))
+                        .await?,
+                )?)
             }
             "audit.list" => {
                 let p: AuditParams = parse(params)?;
-                Ok(serde_json::to_value(rt.db().list_audit(p.limit.unwrap_or(100).min(1000), p.before_id).await?)?)
+                Ok(serde_json::to_value(
+                    rt.db()
+                        .list_audit(p.limit.unwrap_or(100).min(1000), p.before_id)
+                        .await?,
+                )?)
             }
             other => Err(OrbitError::not_found(format!("unknown method {other}"))),
         }

@@ -11,7 +11,11 @@ use serde_json::json;
 use std::time::Duration;
 
 fn free_port() -> u16 {
-    std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    std::net::UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 async fn read_token(paths: &Paths) -> JoinToken {
@@ -50,7 +54,10 @@ async fn client_joins_with_local_token_and_file_rotates() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(local_join::path(&paths.home)).unwrap().permissions().mode();
+        let mode = std::fs::metadata(local_join::path(&paths.home))
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 
@@ -62,7 +69,10 @@ async fn client_joins_with_local_token_and_file_rotates() {
         .await
         .unwrap();
     let r = conn
-        .rpc("enroll.join", json!({ "token": t.encode(), "name": "Test Mac app", "kind": "client" }))
+        .rpc(
+            "enroll.join",
+            json!({ "token": t.encode(), "name": "Test Mac app", "kind": "client" }),
+        )
         .await
         .unwrap();
     assert_eq!(r["owner_key"], t.owner_key);
@@ -79,5 +89,8 @@ async fn client_joins_with_local_token_and_file_rotates() {
     assert!(rotated, "local join token was not rotated after use");
 
     agent.shutdown().await;
-    assert!(!local_join::path(&paths.home).exists(), "token file removed on shutdown");
+    assert!(
+        !local_join::path(&paths.home).exists(),
+        "token file removed on shutdown"
+    );
 }

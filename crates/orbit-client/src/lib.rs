@@ -30,7 +30,6 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
-
 /// Interval of the background config sync.
 pub const SYNC_INTERVAL: Duration = Duration::from_secs(15);
 /// Metrics stream interval requested from nodes.
@@ -69,7 +68,8 @@ impl Client {
     /// Opens (or creates) the client state in `data_dir`: `device.key` and `config/`.
     /// Must be called inside a tokio runtime (tasks are spawned on it).
     pub fn open(data_dir: impl AsRef<Path>) -> anyhow::Result<Client> {
-        let rt = Handle::try_current().map_err(|_| anyhow::anyhow!("Client::open needs a tokio runtime"))?;
+        let rt = Handle::try_current()
+            .map_err(|_| anyhow::anyhow!("Client::open needs a tokio runtime"))?;
         let data_dir = data_dir.as_ref().to_path_buf();
         std::fs::create_dir_all(&data_dir)?;
         let key = DeviceKey::load_or_create(&data_dir.join("device.key"))?;
@@ -111,7 +111,9 @@ impl Client {
 
     /// Enrolled = the local replica lists this device (not revoked).
     pub fn is_enrolled(&self) -> bool {
-        self.replica().map(|r| r.snapshot().is_enrolled(&self.device_id())).unwrap_or(false)
+        self.replica()
+            .map(|r| r.snapshot().is_enrolled(&self.device_id()))
+            .unwrap_or(false)
     }
 
     /// Enroll this device as a `client` with a join token (see `orbit enroll --client`).
@@ -119,11 +121,16 @@ impl Client {
         if self.is_enrolled() {
             return Ok(());
         }
-        let t = orbit_config::enroll::JoinToken::decode(token).map_err(|e| OrbitError::invalid(e.to_string()))?;
+        let t = orbit_config::enroll::JoinToken::decode(token)
+            .map_err(|e| OrbitError::invalid(e.to_string()))?;
         if t.is_expired() {
             return Err(OrbitError::invalid("join token expired"));
         }
-        let name = if device_name.trim().is_empty() { t.name.clone() } else { device_name.trim().to_string() };
+        let name = if device_name.trim().is_empty() {
+            t.name.clone()
+        } else {
+            device_name.trim().to_string()
+        };
         let conn = self
             .inner
             .net
@@ -136,11 +143,15 @@ impl Client {
             )
             .await?;
         if r["owner_key"].as_str() != Some(t.owner_key.as_str()) {
-            return Err(OrbitError::new(orbit_core::ErrorCode::Unauthenticated, "node answered with a different owner key"));
+            return Err(OrbitError::new(
+                orbit_core::ErrorCode::Unauthenticated,
+                "node answered with a different owner key",
+            ));
         }
         let changes = conn.config_pull(vec![]).await?;
         let dir = self.inner.data_dir.join("config");
-        let log = replica::create_joining(&dir, &self.inner.key, &t.owner_key).map_err(OrbitError::from)?;
+        let log = replica::create_joining(&dir, &self.inner.key, &t.owner_key)
+            .map_err(OrbitError::from)?;
         let rep = log.merge(changes)?;
         conn.close();
         if !log.snapshot().is_enrolled(&self.device_id()) {
@@ -161,7 +172,9 @@ impl Client {
         if *started {
             return;
         }
-        let Some(replica) = self.replica() else { return };
+        let Some(replica) = self.replica() else {
+            return;
+        };
         *started = true;
         let weak = Arc::downgrade(&self.inner);
         // Peer set follows the config.
@@ -194,7 +207,9 @@ impl Client {
 
     /// Pull + push with every online node. Returns `(pulled, pushed)` change counts.
     pub async fn sync(&self) -> Result<(u32, u32)> {
-        let replica = self.replica().ok_or_else(|| OrbitError::new(orbit_core::ErrorCode::Unauthenticated, "not enrolled"))?;
+        let replica = self.replica().ok_or_else(|| {
+            OrbitError::new(orbit_core::ErrorCode::Unauthenticated, "not enrolled")
+        })?;
         let conns = self.inner.peers.online_conns();
         if conns.is_empty() {
             return Err(OrbitError::unavailable("no node is online"));
@@ -219,7 +234,11 @@ impl Client {
                     .rpc("config.known", json!({}))
                     .await?
                     .as_array()
-                    .map(|a| a.iter().filter_map(|h| h.as_str().and_then(|s| hex::decode(s).ok())).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|h| h.as_str().and_then(|s| hex::decode(s).ok()))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let missing = replica.missing_for(&known);
                 if missing.is_empty() {
@@ -235,7 +254,9 @@ impl Client {
             }
         }
         if !any_ok {
-            return Err(OrbitError::unavailable("config sync failed with every node"));
+            return Err(OrbitError::unavailable(
+                "config sync failed with every node",
+            ));
         }
         Ok((pulled, pushed))
     }
@@ -247,14 +268,22 @@ impl Client {
 
     /// Same as [`call`](Self::call) with JSON strings.
     pub async fn call_json(&self, method: &str, params_json: &str) -> Result<String> {
-        let params = if params_json.trim().is_empty() { json!({}) } else { serde_json::from_str(params_json)? };
+        let params = if params_json.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(params_json)?
+        };
         Ok(self.call(method, params).await?.to_string())
     }
 
     /// Subscribe to events by glob patterns; `callback` gets `orbit_core::Event` JSON.
     pub fn subscribe(&self, patterns: Vec<String>, callback: EventCallback) -> u64 {
         let id = self.inner.next_sub.fetch_add(1, Ordering::Relaxed);
-        self.inner.subs.lock().unwrap().insert(id, Subscription { patterns, callback });
+        self.inner
+            .subs
+            .lock()
+            .unwrap()
+            .insert(id, Subscription { patterns, callback });
         id
     }
 
@@ -282,13 +311,19 @@ impl Client {
             .lock()
             .unwrap()
             .values()
-            .filter(|s| s.patterns.iter().any(|p| orbit_core::glob_match(p, &ev.name)))
+            .filter(|s| {
+                s.patterns
+                    .iter()
+                    .any(|p| orbit_core::glob_match(p, &ev.name))
+            })
             .map(|s| s.callback.clone())
             .collect();
         if targets.is_empty() {
             return;
         }
-        let Ok(json) = serde_json::to_string(ev) else { return };
+        let Ok(json) = serde_json::to_string(ev) else {
+            return;
+        };
         for cb in targets {
             cb(json.clone());
         }

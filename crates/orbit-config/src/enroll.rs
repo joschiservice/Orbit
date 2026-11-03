@@ -4,8 +4,8 @@ use crate::ConfigLog;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
 use orbit_core::{
-    enrollment_message, revocation_message, ConfigEdit, ConfigStore, Device, DeviceId, DeviceKey, DeviceKind, EditOp,
-    OrbitError,
+    enrollment_message, revocation_message, ConfigEdit, ConfigStore, Device, DeviceId, DeviceKey,
+    DeviceKind, EditOp, OrbitError,
 };
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -32,12 +32,20 @@ pub struct JoinToken {
 
 impl JoinToken {
     pub fn encode(&self) -> String {
-        format!("{TOKEN_PREFIX}{}", B64.encode(serde_json::to_vec(self).expect("token json")))
+        format!(
+            "{TOKEN_PREFIX}{}",
+            B64.encode(serde_json::to_vec(self).expect("token json"))
+        )
     }
 
     pub fn decode(s: &str) -> anyhow::Result<JoinToken> {
-        let body = s.trim().strip_prefix(TOKEN_PREFIX).ok_or_else(|| anyhow::anyhow!("not an orbit join token"))?;
-        let bytes = B64.decode(body).map_err(|e| anyhow::anyhow!("malformed join token: {e}"))?;
+        let body = s
+            .trim()
+            .strip_prefix(TOKEN_PREFIX)
+            .ok_or_else(|| anyhow::anyhow!("not an orbit join token"))?;
+        let bytes = B64
+            .decode(body)
+            .map_err(|e| anyhow::anyhow!("malformed join token: {e}"))?;
         serde_json::from_slice(&bytes).map_err(|e| anyhow::anyhow!("malformed join token: {e}"))
     }
 
@@ -56,7 +64,14 @@ impl JoinToken {
 }
 
 /// New token with a random 32-byte secret, valid for `ttl_secs`.
-pub fn new_token(owner: &DeviceKey, addr: &str, node_device_id: &DeviceId, name: &str, kind: DeviceKind, ttl_secs: u64) -> JoinToken {
+pub fn new_token(
+    owner: &DeviceKey,
+    addr: &str,
+    node_device_id: &DeviceId,
+    name: &str,
+    kind: DeviceKind,
+    ttl_secs: u64,
+) -> JoinToken {
     let mut secret = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut secret);
     JoinToken {
@@ -82,7 +97,12 @@ pub fn sign_revocation(owner: &DeviceKey, id: &DeviceId) -> String {
 
 /// Owner-signed edit adding/updating the device at `devices.<id>` (fills
 /// enrollment_sig, enrolled_at). Authored by the log's own device.
-pub fn enroll_device(log: &ConfigLog, owner: &DeviceKey, id: &DeviceId, mut device: Device) -> orbit_core::Result<()> {
+pub fn enroll_device(
+    log: &ConfigLog,
+    owner: &DeviceKey,
+    id: &DeviceId,
+    mut device: Device,
+) -> orbit_core::Result<()> {
     if owner.id().0 != log.owner_key() {
         return Err(OrbitError::denied("key is not this Orbit's owner key"));
     }
@@ -94,7 +114,10 @@ pub fn enroll_device(log: &ConfigLog, owner: &DeviceKey, id: &DeviceId, mut devi
     device.revocation_sig.clear();
     let message = format!("enroll {} ({})", device.name, id.short());
     log.edit(ConfigEdit {
-        ops: vec![EditOp::Set { path: vec!["devices".into(), id.0.clone()], value: serde_json::to_value(&device)? }],
+        ops: vec![EditOp::Set {
+            path: vec!["devices".into(), id.0.clone()],
+            value: serde_json::to_value(&device)?,
+        }],
         message,
     })
 }
@@ -104,12 +127,20 @@ pub fn revoke_device(log: &ConfigLog, owner: &DeviceKey, id: &DeviceId) -> orbit
         return Err(OrbitError::denied("key is not this Orbit's owner key"));
     }
     let snap = log.snapshot();
-    let dev = snap.device(id).ok_or_else(|| OrbitError::not_found(format!("device {id} is not enrolled")))?;
+    let dev = snap
+        .device(id)
+        .ok_or_else(|| OrbitError::not_found(format!("device {id} is not enrolled")))?;
     let path = |f: &str| vec!["devices".to_string(), id.0.clone(), f.to_string()];
     log.edit(ConfigEdit {
         ops: vec![
-            EditOp::Set { path: path("revoked"), value: true.into() },
-            EditOp::Set { path: path("revocation_sig"), value: sign_revocation(owner, id).into() },
+            EditOp::Set {
+                path: path("revoked"),
+                value: true.into(),
+            },
+            EditOp::Set {
+                path: path("revocation_sig"),
+                value: sign_revocation(owner, id).into(),
+            },
         ],
         message: format!("revoke {} ({})", dev.name, id.short()),
     })

@@ -239,13 +239,19 @@ impl Core {
             // by `orbit nasa key`). The adapter picks it up when secrets.toml changes.
             // Install and start orbit-mail on this node (sent by `orbit mail setup`).
             "mail.setup" => {
-                let bin = params_v.get("bin").and_then(Value::as_str).map(String::from);
+                let bin = params_v
+                    .get("bin")
+                    .and_then(Value::as_str)
+                    .map(String::from);
                 let listen = params_v
                     .get("listen")
                     .and_then(Value::as_str)
                     .unwrap_or("127.0.0.1:7480")
                     .to_string();
-                let print = params_v.get("print").and_then(Value::as_bool).unwrap_or(false);
+                let print = params_v
+                    .get("print")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let paths = self.paths.clone();
                 let mut r = tokio::task::spawn_blocking(move || {
                     crate::mail_setup::setup(&paths, bin.as_deref(), &listen, print)
@@ -267,7 +273,11 @@ impl Core {
                 let remove: Vec<String> = params_v
                     .get("remove")
                     .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let names = crate::mail_setup::set_secrets(&self.paths, &set, &remove)
                     .map_err(|e| OrbitError::invalid(format!("{e:#}")))?;
@@ -281,7 +291,8 @@ impl Core {
                     .filter(|k| {
                         !k.is_empty()
                             && k.len() <= 200
-                            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                            && k.chars()
+                                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
                     })
                     .ok_or_else(|| OrbitError::invalid("missing or invalid `key`"))?;
                 let name = params_v
@@ -337,7 +348,12 @@ impl Core {
 
     async fn create_token(&self, p: CreateTokenParams) -> Result<Value> {
         let t = self
-            .issue_token(&p.name, p.kind, p.ttl_secs.unwrap_or(DEFAULT_TOKEN_TTL_SECS), None)
+            .issue_token(
+                &p.name,
+                p.kind,
+                p.ttl_secs.unwrap_or(DEFAULT_TOKEN_TTL_SECS),
+                None,
+            )
             .await?;
         Ok(json!({ "token": t.encode(), "expires_ms": t.expires_ms, "owner_key": t.owner_key }))
     }

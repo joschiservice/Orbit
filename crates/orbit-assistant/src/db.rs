@@ -1,12 +1,13 @@
 //! Anchor-local SQLite tables for the assistant (namespace `assistant`).
 
-use orbit_core::{Approval, ApprovalState, AuditEntry, Conversation, OrbitError, Permission, Result, TaskRun};
+use orbit_core::{
+    Approval, ApprovalState, AuditEntry, Conversation, OrbitError, Permission, Result, TaskRun,
+};
 use orbit_store::Store;
 use rusqlite::{params, OptionalExtension};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
-const MIGRATIONS: &[&str] = &[
-    "CREATE TABLE assistant_approvals (
+const MIGRATIONS: &[&str] = &["CREATE TABLE assistant_approvals (
         id TEXT PRIMARY KEY,
         json TEXT NOT NULL,
         state TEXT NOT NULL,
@@ -47,10 +48,11 @@ const MIGRATIONS: &[&str] = &[
      CREATE TABLE assistant_task_state (
         task_id TEXT PRIMARY KEY,
         json TEXT NOT NULL
-     );",
-];
+     );"];
 
-fn db_err(e: anyhow::Error) -> OrbitError { OrbitError::internal(format!("db: {e:#}")) }
+fn db_err(e: anyhow::Error) -> OrbitError {
+    OrbitError::internal(format!("db: {e:#}"))
+}
 
 fn perm_str(p: Permission) -> &'static str {
     match p {
@@ -106,8 +108,13 @@ impl Db {
     // ------------------------------------------------------------ approvals
 
     pub async fn insert_approval(&self, a: &Approval, input_hash: &str) -> Result<()> {
-        let (id, json, state, hash, created) =
-            (a.id.clone(), serde_json::to_string(a)?, approval_state_str(a.state).to_string(), input_hash.to_string(), a.created_ms);
+        let (id, json, state, hash, created) = (
+            a.id.clone(),
+            serde_json::to_string(a)?,
+            approval_state_str(a.state).to_string(),
+            input_hash.to_string(),
+            a.created_ms,
+        );
         self.store
             .with(move |c| {
                 c.execute(
@@ -126,9 +133,11 @@ impl Db {
         let row: Option<(String, String, i64)> = self
             .store
             .with(move |c| {
-                Ok(c.query_row("SELECT json, input_hash, used FROM assistant_approvals WHERE id=?1", [id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })
+                Ok(c.query_row(
+                    "SELECT json, input_hash, used FROM assistant_approvals WHERE id=?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
                 .optional()?)
             })
             .await
@@ -140,10 +149,17 @@ impl Db {
     }
 
     pub async fn update_approval(&self, a: &Approval) -> Result<()> {
-        let (id, json, state) = (a.id.clone(), serde_json::to_string(a)?, approval_state_str(a.state).to_string());
+        let (id, json, state) = (
+            a.id.clone(),
+            serde_json::to_string(a)?,
+            approval_state_str(a.state).to_string(),
+        );
         self.store
             .with(move |c| {
-                c.execute("UPDATE assistant_approvals SET json=?2, state=?3 WHERE id=?1", params![id, json, state])?;
+                c.execute(
+                    "UPDATE assistant_approvals SET json=?2, state=?3 WHERE id=?1",
+                    params![id, json, state],
+                )?;
                 Ok(())
             })
             .await
@@ -154,7 +170,12 @@ impl Db {
     pub async fn consume_approval(&self, id: &str) -> Result<bool> {
         let id = id.to_string();
         self.store
-            .with(move |c| Ok(c.execute("UPDATE assistant_approvals SET used=1 WHERE id=?1 AND used=0", [id])? == 1))
+            .with(move |c| {
+                Ok(c.execute(
+                    "UPDATE assistant_approvals SET used=1 WHERE id=?1 AND used=0",
+                    [id],
+                )? == 1)
+            })
             .await
             .map_err(db_err)
     }
@@ -203,7 +224,11 @@ impl Db {
             .map_err(db_err)
     }
 
-    pub async fn list_audit(&self, limit: usize, before_id: Option<i64>) -> Result<Vec<AuditEntry>> {
+    pub async fn list_audit(
+        &self,
+        limit: usize,
+        before_id: Option<i64>,
+    ) -> Result<Vec<AuditEntry>> {
         let before = before_id.unwrap_or(i64::MAX);
         self.store
             .with(move |c| {
@@ -240,7 +265,10 @@ impl Db {
             conv.id.clone(),
             device.to_string(),
             serde_json::to_string(conv)?,
-            conv.draft_task.as_ref().map(|t| t.id.clone()).unwrap_or_default(),
+            conv.draft_task
+                .as_ref()
+                .map(|t| t.id.clone())
+                .unwrap_or_default(),
             conv.updated_ms,
         );
         self.store
@@ -262,8 +290,12 @@ impl Db {
         let row: Option<(String, String)> = self
             .store
             .with(move |c| {
-                Ok(c.query_row("SELECT json, device FROM assistant_conversations WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
-                    .optional()?)
+                Ok(c.query_row(
+                    "SELECT json, device FROM assistant_conversations WHERE id=?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?)
             })
             .await
             .map_err(db_err)?;
@@ -273,7 +305,10 @@ impl Db {
         }
     }
 
-    pub async fn conversation_by_draft(&self, task_id: &str) -> Result<Option<(Conversation, String)>> {
+    pub async fn conversation_by_draft(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<(Conversation, String)>> {
         let tid = task_id.to_string();
         let id: Option<String> = self
             .store
@@ -296,7 +331,9 @@ impl Db {
     pub async fn delete_conversation(&self, id: &str) -> Result<bool> {
         let id = id.to_string();
         self.store
-            .with(move |c| Ok(c.execute("DELETE FROM assistant_conversations WHERE id=?1", [id])? > 0))
+            .with(move |c| {
+                Ok(c.execute("DELETE FROM assistant_conversations WHERE id=?1", [id])? > 0)
+            })
             .await
             .map_err(db_err)
     }
@@ -305,7 +342,9 @@ impl Db {
         let rows: Vec<String> = self
             .store
             .with(move |c| {
-                let mut st = c.prepare("SELECT json FROM assistant_conversations ORDER BY updated_ms DESC LIMIT ?1")?;
+                let mut st = c.prepare(
+                    "SELECT json FROM assistant_conversations ORDER BY updated_ms DESC LIMIT ?1",
+                )?;
                 let rows = st.query_map([limit as i64], |r| r.get::<_, String>(0))?;
                 Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
             })
@@ -318,7 +357,10 @@ impl Db {
         let (id, json) = (id.to_string(), serde_json::to_string(state)?);
         self.store
             .with(move |c| {
-                c.execute("UPDATE assistant_conversations SET state_json=?2 WHERE id=?1", params![id, json])?;
+                c.execute(
+                    "UPDATE assistant_conversations SET state_json=?2 WHERE id=?1",
+                    params![id, json],
+                )?;
                 Ok(())
             })
             .await
@@ -329,7 +371,14 @@ impl Db {
         let id = id.to_string();
         let json: Option<String> = self
             .store
-            .with(move |c| Ok(c.query_row("SELECT state_json FROM assistant_conversations WHERE id=?1", [id], |r| r.get(0)).optional()?))
+            .with(move |c| {
+                Ok(c.query_row(
+                    "SELECT state_json FROM assistant_conversations WHERE id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?)
+            })
             .await
             .map_err(db_err)?;
         match json {
@@ -374,10 +423,19 @@ impl Db {
         let tid = task_id.to_string();
         let json: Option<String> = self
             .store
-            .with(move |c| Ok(c.query_row("SELECT json FROM assistant_task_state WHERE task_id=?1", [tid], |r| r.get(0)).optional()?))
+            .with(move |c| {
+                Ok(c.query_row(
+                    "SELECT json FROM assistant_task_state WHERE task_id=?1",
+                    [tid],
+                    |r| r.get(0),
+                )
+                .optional()?)
+            })
             .await
             .map_err(db_err)?;
-        Ok(json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+        Ok(json
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default())
     }
 
     pub async fn save_task_state(&self, task_id: &str, st: &TaskState) -> Result<()> {

@@ -7,7 +7,12 @@ use common::*;
 use orbit_core::*;
 use serde_json::json;
 
-fn utc(y: i32, m: u32, d: u32, h: u32, mi: u32) -> i64 { chrono::Utc.with_ymd_and_hms(y, m, d, h, mi, 0).unwrap().timestamp_millis() }
+fn utc(y: i32, m: u32, d: u32, h: u32, mi: u32) -> i64 {
+    chrono::Utc
+        .with_ymd_and_hms(y, m, d, h, mi, 0)
+        .unwrap()
+        .timestamp_millis()
+}
 
 fn count_task(id: &str, trigger: serde_json::Value, end: serde_json::Value) -> serde_json::Value {
     json!({"id": id, "title": "Inbox count", "request": "", "explanation": "",
@@ -20,9 +25,15 @@ fn count_task(id: &str, trigger: serde_json::Value, end: serde_json::Value) -> s
 #[tokio::test]
 async fn cron_trigger_with_injected_time() {
     let h = harness();
-    h.inv.handle("paperless.search", |_| Ok(json!({"count": 4, "documents": []})));
+    h.inv.handle("paperless.search", |_| {
+        Ok(json!({"count": 4, "documents": []}))
+    });
     h.clock.set(utc(2026, 10, 29, 7, 59));
-    h.put_task(count_task("t_cron", json!({"type": "cron", "expr": "0 8 * * *", "tz": "UTC"}), json!({"type": "never"})));
+    h.put_task(count_task(
+        "t_cron",
+        json!({"type": "cron", "expr": "0 8 * * *", "tz": "UTC"}),
+        json!({"type": "never"}),
+    ));
     let s = h.rt.scheduler();
     assert!(s.tick().await.is_empty(), "07:59 not due");
     h.clock.set(utc(2026, 10, 29, 8, 0));
@@ -45,10 +56,15 @@ async fn cron_trigger_with_injected_time() {
 #[tokio::test]
 async fn cron_weekday_timezone() {
     let h = harness();
-    h.inv.handle("paperless.search", |_| Ok(json!({"count": 1})));
+    h.inv
+        .handle("paperless.search", |_| Ok(json!({"count": 1})));
     // Friday 2026-10-30 08:00 Berlin = 07:00 UTC (CET).
     h.clock.set(utc(2026, 10, 30, 6, 30));
-    h.put_task(count_task("t", json!({"type": "cron", "expr": "0 8 * * 1-5", "tz": "Europe/Berlin"}), json!({"type": "never"})));
+    h.put_task(count_task(
+        "t",
+        json!({"type": "cron", "expr": "0 8 * * 1-5", "tz": "Europe/Berlin"}),
+        json!({"type": "never"}),
+    ));
     let s = h.rt.scheduler();
     s.tick().await;
     h.clock.set(utc(2026, 10, 30, 7, 0));
@@ -65,8 +81,13 @@ async fn cron_weekday_timezone() {
 #[tokio::test]
 async fn interval_trigger_and_on_date_end() {
     let h = harness();
-    h.inv.handle("paperless.search", |_| Ok(json!({"count": 0})));
-    h.put_task(count_task("t_int", json!({"type": "interval", "every_secs": 600}), json!({"type": "on_date", "at_ms": T0 + 1_500_000})));
+    h.inv
+        .handle("paperless.search", |_| Ok(json!({"count": 0})));
+    h.put_task(count_task(
+        "t_int",
+        json!({"type": "interval", "every_secs": 600}),
+        json!({"type": "on_date", "at_ms": T0 + 1_500_000}),
+    ));
     let s = h.rt.scheduler();
     assert_eq!(s.tick().await.len(), 1, "runs immediately when armed");
     h.clock.advance_secs(599);
@@ -87,7 +108,9 @@ async fn condition_and_templates_on_check_result() {
     let h = harness();
     let counts = std::sync::Arc::new(std::sync::Mutex::new(vec![0, 2, 2, 5]));
     let c2 = counts.clone();
-    h.inv.handle("paperless.search", move |_| Ok(json!({"count": c2.lock().unwrap().remove(0), "documents": [{"title": "Newest"}]})));
+    h.inv.handle("paperless.search", move |_| {
+        Ok(json!({"count": c2.lock().unwrap().remove(0), "documents": [{"title": "Newest"}]}))
+    });
     h.put_task(json!({"id": "t", "title": "Inbox", "request": "", "explanation": "",
         "trigger": {"type": "interval", "every_secs": 60},
         "check": {"intent": "paperless.search", "input": {"query": "inbox"},
@@ -110,7 +133,9 @@ async fn condition_and_templates_on_check_result() {
 #[tokio::test]
 async fn rate_limited_and_errors_do_not_fail_the_task() {
     let h = harness();
-    h.inv.handle("web.fetch", |_| Err(OrbitError::rate_limited(600, "one fetch per 15 minutes")));
+    h.inv.handle("web.fetch", |_| {
+        Err(OrbitError::rate_limited(600, "one fetch per 15 minutes"))
+    });
     h.put_task(json!({"id": "t", "title": "Watch", "request": "", "explanation": "",
         "trigger": {"type": "interval", "every_secs": 300},
         "check": {"intent": "web.fetch", "input": {"url": "http://x"}, "condition": {"op": "changed", "path": "result.hash"}},
@@ -119,7 +144,9 @@ async fn rate_limited_and_errors_do_not_fail_the_task() {
     let r = s.tick().await;
     assert_eq!(r[0].outcome, "rate_limited");
     assert_eq!(h.task("t").state, TaskState::Armed);
-    h.inv.handle("web.fetch", |_| Err(OrbitError::unavailable("node offline")));
+    h.inv.handle("web.fetch", |_| {
+        Err(OrbitError::unavailable("node offline"))
+    });
     h.clock.advance_secs(300);
     let r = s.tick().await;
     assert_eq!(r[0].outcome, "error");
@@ -131,13 +158,19 @@ async fn rate_limited_and_errors_do_not_fail_the_task() {
 #[tokio::test]
 async fn paused_draft_done_tasks_do_not_run_and_rpc_lifecycle() {
     let h = harness();
-    h.inv.handle("paperless.search", |_| Ok(json!({"count": 1})));
-    let mut t = count_task("t", json!({"type": "interval", "every_secs": 60}), json!({"type": "never"}));
+    h.inv
+        .handle("paperless.search", |_| Ok(json!({"count": 1})));
+    let mut t = count_task(
+        "t",
+        json!({"type": "interval", "every_secs": 60}),
+        json!({"type": "never"}),
+    );
     t["state"] = json!("draft");
     h.put_task(t);
     let s = h.rt.scheduler();
     assert!(s.tick().await.is_empty(), "draft");
-    let armed: TaskSpec = serde_json::from_value(h.rpc("tasks.arm", json!({"id": "t"})).await.unwrap()).unwrap();
+    let armed: TaskSpec =
+        serde_json::from_value(h.rpc("tasks.arm", json!({"id": "t"})).await.unwrap()).unwrap();
     assert_eq!(armed.state, TaskState::Armed);
     assert_eq!(s.tick().await.len(), 1);
     h.rpc("tasks.pause", json!({"id": "t"})).await.unwrap();
@@ -149,24 +182,65 @@ async fn paused_draft_done_tasks_do_not_run_and_rpc_lifecycle() {
     // update: validation + write
     let mut spec = h.task("t");
     spec.trigger = Trigger::Interval { every_secs: 5 };
-    assert_eq!(h.rpc("tasks.update", serde_json::to_value(&spec).unwrap()).await.unwrap_err().code, ErrorCode::InvalidInput);
-    spec.trigger = Trigger::Cron { expr: "nonsense".into(), tz: String::new() };
-    assert_eq!(h.rpc("tasks.update", serde_json::to_value(&spec).unwrap()).await.unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(
+        h.rpc("tasks.update", serde_json::to_value(&spec).unwrap())
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
+    spec.trigger = Trigger::Cron {
+        expr: "nonsense".into(),
+        tz: String::new(),
+    };
+    assert_eq!(
+        h.rpc("tasks.update", serde_json::to_value(&spec).unwrap())
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
     spec.trigger = Trigger::Interval { every_secs: 7200 };
     spec.title = "Renamed".into();
-    h.rpc("tasks.update", serde_json::to_value(&spec).unwrap()).await.unwrap();
+    h.rpc("tasks.update", serde_json::to_value(&spec).unwrap())
+        .await
+        .unwrap();
     assert_eq!(h.task("t").title, "Renamed");
 
     // Done tasks don't run.
-    h.rpc("tasks.update", serde_json::to_value(TaskSpec { state: TaskState::Done, ..spec.clone() }).unwrap()).await.unwrap();
+    h.rpc(
+        "tasks.update",
+        serde_json::to_value(TaskSpec {
+            state: TaskState::Done,
+            ..spec.clone()
+        })
+        .unwrap(),
+    )
+    .await
+    .unwrap();
     h.clock.advance_secs(10_000);
     assert!(s.tick().await.is_empty(), "done");
 
     h.rpc("tasks.delete", json!({"id": "t"})).await.unwrap();
     assert!(h.cfg.snapshot().tasks.is_empty());
-    assert_eq!(h.rpc("tasks.arm", json!({"id": "t"})).await.unwrap_err().code, ErrorCode::NotFound);
-    assert_eq!(h.rpc("tasks.pause", json!({"id": "nope"})).await.unwrap_err().code, ErrorCode::NotFound);
-    assert_eq!(h.rpc("nope.x", json!({})).await.unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(
+        h.rpc("tasks.arm", json!({"id": "t"}))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        h.rpc("tasks.pause", json!({"id": "nope"}))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        h.rpc("nope.x", json!({})).await.unwrap_err().code,
+        ErrorCode::NotFound
+    );
 }
 
 #[tokio::test]
@@ -177,9 +251,31 @@ async fn event_filter_and_own_events_ignored() {
         "check": {}, "action": {"type": "notify", "title": "{{event.payload.title}}", "body": "", "url": "{{event.payload.url}}"},
         "end": {"type": "never"}, "state": "armed"}));
     let s = h.rt.scheduler();
-    assert!(s.handle_event(&Event::new("paperless.document_added", "vps", json!({"correspondent": "Stadtwerke"}))).await.is_empty());
-    assert!(s.handle_event(&Event::new("tasks.run", "vps", json!({"correspondent": "Finanzamt"}))).await.is_empty(), "own events don't trigger globs");
-    let r = s.handle_event(&Event::new("paperless.document_added", "vps", json!({"correspondent": "Finanzamt Mitte", "title": "Bescheid", "url": "u"}))).await;
+    assert!(s
+        .handle_event(&Event::new(
+            "paperless.document_added",
+            "vps",
+            json!({"correspondent": "Stadtwerke"})
+        ))
+        .await
+        .is_empty());
+    assert!(
+        s.handle_event(&Event::new(
+            "tasks.run",
+            "vps",
+            json!({"correspondent": "Finanzamt"})
+        ))
+        .await
+        .is_empty(),
+        "own events don't trigger globs"
+    );
+    let r = s
+        .handle_event(&Event::new(
+            "paperless.document_added",
+            "vps",
+            json!({"correspondent": "Finanzamt Mitte", "title": "Bescheid", "url": "u"}),
+        ))
+        .await;
     assert_eq!(r[0].outcome, "matched");
     assert_eq!(h.inv.notifier.recent()[0].title, "Bescheid");
 }

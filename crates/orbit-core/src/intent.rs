@@ -51,8 +51,18 @@ pub struct Event {
 }
 
 impl Event {
-    pub fn new(name: impl Into<String>, node: impl Into<String>, payload: serde_json::Value) -> Self {
-        Event { id: uuid::Uuid::new_v4().to_string(), name: name.into(), node: node.into(), ts_ms: crate::now_ms(), payload }
+    pub fn new(
+        name: impl Into<String>,
+        node: impl Into<String>,
+        payload: serde_json::Value,
+    ) -> Self {
+        Event {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.into(),
+            node: node.into(),
+            ts_ms: crate::now_ms(),
+            payload,
+        }
     }
 }
 
@@ -64,21 +74,36 @@ impl Event {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Caller {
-    User { device: DeviceId },
-    Assistant { device: DeviceId, conversation_id: String },
-    Task { task_id: String },
-    Mcp { device: DeviceId, client: String },
+    User {
+        device: DeviceId,
+    },
+    Assistant {
+        device: DeviceId,
+        conversation_id: String,
+    },
+    Task {
+        task_id: String,
+    },
+    Mcp {
+        device: DeviceId,
+        client: String,
+    },
     System,
 }
 
 impl Caller {
     pub fn is_automated(&self) -> bool {
-        matches!(self, Caller::Assistant { .. } | Caller::Task { .. } | Caller::Mcp { .. })
+        matches!(
+            self,
+            Caller::Assistant { .. } | Caller::Task { .. } | Caller::Mcp { .. }
+        )
     }
     pub fn label(&self) -> String {
         match self {
             Caller::User { device } => format!("user:{}", device.short()),
-            Caller::Assistant { conversation_id, .. } => format!("assistant:{conversation_id}"),
+            Caller::Assistant {
+                conversation_id, ..
+            } => format!("assistant:{conversation_id}"),
             Caller::Task { task_id } => format!("task:{task_id}"),
             Caller::Mcp { client, .. } => format!("mcp:{client}"),
             Caller::System => "system".into(),
@@ -94,8 +119,18 @@ pub struct IntentCtx {
 }
 
 impl IntentCtx {
-    pub fn system() -> Self { IntentCtx { caller: Caller::System, approval_id: None } }
-    pub fn user(device: DeviceId) -> Self { IntentCtx { caller: Caller::User { device }, approval_id: None } }
+    pub fn system() -> Self {
+        IntentCtx {
+            caller: Caller::System,
+            approval_id: None,
+        }
+    }
+    pub fn user(device: DeviceId) -> Self {
+        IntentCtx {
+            caller: Caller::User { device },
+            approval_id: None,
+        }
+    }
 }
 
 /// A live card on the topology view for a service.

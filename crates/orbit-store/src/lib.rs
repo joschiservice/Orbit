@@ -37,14 +37,20 @@ impl Store {
              CREATE TABLE IF NOT EXISTS kv (namespace TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
                  updated_ms INTEGER NOT NULL, PRIMARY KEY (namespace, key));",
         )?;
-        Ok(Store { conn: Arc::new(Mutex::new(conn)) })
+        Ok(Store {
+            conn: Arc::new(Mutex::new(conn)),
+        })
     }
 
     /// Apply `migrations[i]` for every i >= current version of `namespace`.
     pub fn migrate(&self, namespace: &str, migrations: &[&str]) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let current: i64 = conn
-            .query_row("SELECT version FROM _schema WHERE namespace=?1", [namespace], |r| r.get(0))
+            .query_row(
+                "SELECT version FROM _schema WHERE namespace=?1",
+                [namespace],
+                |r| r.get(0),
+            )
             .optional()?
             .unwrap_or(0);
         for (i, sql) in migrations.iter().enumerate().skip(current as usize) {
@@ -73,7 +79,10 @@ impl Store {
     }
 
     /// Synchronous access (for use inside non-async code paths and tests).
-    pub fn with_sync<T>(&self, f: impl FnOnce(&Connection) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    pub fn with_sync<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
         let guard = self.conn.lock().unwrap();
         f(&guard)
     }
@@ -85,7 +94,11 @@ impl KvStore for Store {
         let (ns, k) = (namespace.to_string(), key.to_string());
         self.with(move |c| {
             let v: Option<String> = c
-                .query_row("SELECT value FROM kv WHERE namespace=?1 AND key=?2", params![ns, k], |r| r.get(0))
+                .query_row(
+                    "SELECT value FROM kv WHERE namespace=?1 AND key=?2",
+                    params![ns, k],
+                    |r| r.get(0),
+                )
                 .optional()?;
             Ok(v.and_then(|s| serde_json::from_str(&s).ok()))
         })
@@ -115,7 +128,10 @@ impl KvStore for Store {
         let (ns, k) = (namespace.to_string(), key.to_string());
         let _ = self
             .with(move |c| {
-                c.execute("DELETE FROM kv WHERE namespace=?1 AND key=?2", params![ns, k])?;
+                c.execute(
+                    "DELETE FROM kv WHERE namespace=?1 AND key=?2",
+                    params![ns, k],
+                )?;
                 Ok(())
             })
             .await;
@@ -129,8 +145,22 @@ mod tests {
     #[tokio::test]
     async fn kv_and_migrate() {
         let s = Store::open_in_memory().unwrap();
-        s.migrate("t", &["CREATE TABLE a(x INTEGER);", "ALTER TABLE a ADD COLUMN y TEXT;"]).unwrap();
-        s.migrate("t", &["CREATE TABLE a(x INTEGER);", "ALTER TABLE a ADD COLUMN y TEXT;"]).unwrap();
+        s.migrate(
+            "t",
+            &[
+                "CREATE TABLE a(x INTEGER);",
+                "ALTER TABLE a ADD COLUMN y TEXT;",
+            ],
+        )
+        .unwrap();
+        s.migrate(
+            "t",
+            &[
+                "CREATE TABLE a(x INTEGER);",
+                "ALTER TABLE a ADD COLUMN y TEXT;",
+            ],
+        )
+        .unwrap();
         s.put("ns", "k", serde_json::json!({"a": 1})).await;
         assert_eq!(s.get("ns", "k").await, Some(serde_json::json!({"a": 1})));
         s.delete("ns", "k").await;

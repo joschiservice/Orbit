@@ -43,15 +43,26 @@ pub fn evaluate(cond: &Condition, ctx: &Value) -> bool {
         Condition::Contains { path, needle } => match lookup(ctx, path) {
             Some(Value::String(s)) => s.to_lowercase().contains(&needle.to_lowercase()),
             Some(Value::Array(a)) => a.iter().any(|x| match x {
-                Value::String(s) => s.to_lowercase() == needle.to_lowercase() || s.to_lowercase().contains(&needle.to_lowercase()),
-                other => scalar_string(other).map(|s| s.eq_ignore_ascii_case(needle)).unwrap_or(false),
+                Value::String(s) => {
+                    s.to_lowercase() == needle.to_lowercase()
+                        || s.to_lowercase().contains(&needle.to_lowercase())
+                }
+                other => scalar_string(other)
+                    .map(|s| s.eq_ignore_ascii_case(needle))
+                    .unwrap_or(false),
             }),
-            Some(other) => scalar_string(other).map(|s| s.to_lowercase().contains(&needle.to_lowercase())).unwrap_or(false),
+            Some(other) => scalar_string(other)
+                .map(|s| s.to_lowercase().contains(&needle.to_lowercase()))
+                .unwrap_or(false),
             None => false,
         },
         Condition::Changed { path } => {
-            let Some(last_path) = last_path_for(path) else { return false };
-            let Some(prev) = lookup(ctx, &last_path) else { return false };
+            let Some(last_path) = last_path_for(path) else {
+                return false;
+            };
+            let Some(prev) = lookup(ctx, &last_path) else {
+                return false;
+            };
             if prev.is_null() {
                 return false;
             }
@@ -106,7 +117,8 @@ fn compare(actual: &Value, cmp: Cmp, expected: &Value) -> bool {
     // Numeric comparison when both sides are numeric (numbers or numeric strings).
     if let (Some(a), Some(b)) = (as_number(actual), as_number(expected)) {
         // Two strings are only compared numerically for ordering ("10" > "9").
-        let both_strings = matches!(actual, Value::String(_)) && matches!(expected, Value::String(_));
+        let both_strings =
+            matches!(actual, Value::String(_)) && matches!(expected, Value::String(_));
         if !both_strings || !matches!(cmp, Cmp::Eq | Cmp::Ne) {
             return ord(a, cmp, b);
         }
@@ -126,7 +138,9 @@ fn compare(actual: &Value, cmp: Cmp, expected: &Value) -> bool {
                 }
             }
             // Ordering over arrays/objects: compare lengths.
-            (Value::Array(a), _) => as_number(expected).map(|b| ord(a.len() as f64, cmp, b)).unwrap_or(false),
+            (Value::Array(a), _) => as_number(expected)
+                .map(|b| ord(a.len() as f64, cmp, b))
+                .unwrap_or(false),
             _ => false,
         },
     }
@@ -149,10 +163,16 @@ fn loose_eq(a: &Value, b: &Value) -> bool {
     }
     match (a, b) {
         (Value::String(x), Value::String(y)) => x.trim().eq_ignore_ascii_case(y.trim()),
-        (Value::String(x), Value::Bool(y)) | (Value::Bool(y), Value::String(x)) => x.trim().eq_ignore_ascii_case(&y.to_string()),
-        (Value::String(x), Value::Number(y)) | (Value::Number(y), Value::String(x)) => {
-            x.trim().parse::<f64>().ok().zip(y.as_f64()).map(|(p, q)| p == q).unwrap_or(false)
+        (Value::String(x), Value::Bool(y)) | (Value::Bool(y), Value::String(x)) => {
+            x.trim().eq_ignore_ascii_case(&y.to_string())
         }
+        (Value::String(x), Value::Number(y)) | (Value::Number(y), Value::String(x)) => x
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .zip(y.as_f64())
+            .map(|(p, q)| p == q)
+            .unwrap_or(false),
         _ => false,
     }
 }
@@ -197,14 +217,22 @@ pub fn render_value(v: &Value, ctx: &Value) -> Value {
     match v {
         Value::String(s) => {
             let t = s.trim();
-            if t.starts_with("{{") && t.ends_with("}}") && !t[2..t.len() - 2].contains("{{") && t.matches("}}").count() == 1 {
+            if t.starts_with("{{")
+                && t.ends_with("}}")
+                && !t[2..t.len() - 2].contains("{{")
+                && t.matches("}}").count() == 1
+            {
                 let path = t[2..t.len() - 2].trim();
                 return lookup(ctx, path).cloned().unwrap_or(Value::Null);
             }
             Value::String(render(s, ctx))
         }
         Value::Array(a) => Value::Array(a.iter().map(|x| render_value(x, ctx)).collect()),
-        Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), render_value(x, ctx))).collect()),
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, x)| (k.clone(), render_value(x, ctx)))
+                .collect(),
+        ),
         other => other.clone(),
     }
 }
@@ -226,7 +254,11 @@ mod tests {
     }
 
     fn cmp(path: &str, c: Cmp, v: Value) -> Condition {
-        Condition::Compare { path: path.into(), cmp: c, value: v }
+        Condition::Compare {
+            path: path.into(),
+            cmp: c,
+            value: v,
+        }
     }
 
     #[test]
@@ -253,10 +285,19 @@ mod tests {
         // numeric strings compare numerically against numbers
         assert!(evaluate(&cmp("result.status", Cmp::Eq, json!(200)), &c));
         assert!(evaluate(&cmp("result.price", Cmp::Lt, json!(20)), &c));
-        assert!(evaluate(&cmp("result.price", Cmp::Gt, json!("9.5")), &c), "numeric strings order numerically");
+        assert!(
+            evaluate(&cmp("result.price", Cmp::Gt, json!("9.5")), &c),
+            "numeric strings order numerically"
+        );
         // strings: case-insensitive equality
-        assert!(evaluate(&cmp("event.payload.correspondent", Cmp::Eq, json!("finanzamt")), &c));
-        assert!(evaluate(&cmp("event.payload.title", Cmp::Gt, json!("A")), &c));
+        assert!(evaluate(
+            &cmp("event.payload.correspondent", Cmp::Eq, json!("finanzamt")),
+            &c
+        ));
+        assert!(evaluate(
+            &cmp("event.payload.title", Cmp::Gt, json!("A")),
+            &c
+        ));
         assert!(evaluate(&cmp("result.ok", Cmp::Eq, json!(true)), &c));
         assert!(evaluate(&cmp("result.ok", Cmp::Eq, json!("true")), &c));
         // arrays order by length
@@ -270,39 +311,119 @@ mod tests {
         assert!(!evaluate(&cmp("result.missing", Cmp::Eq, json!(1)), &c));
         assert!(evaluate(&cmp("result.missing", Cmp::Eq, Value::Null), &c));
         assert!(evaluate(&cmp("result.missing", Cmp::Ne, json!(1)), &c));
-        assert!(!evaluate(&Condition::Exists { path: "result.missing".into() }, &c));
-        assert!(evaluate(&Condition::Exists { path: "result.items.0".into() }, &c));
-        assert!(!evaluate(&Condition::Contains { path: "result.missing".into(), needle: "x".into() }, &c));
+        assert!(!evaluate(
+            &Condition::Exists {
+                path: "result.missing".into()
+            },
+            &c
+        ));
+        assert!(evaluate(
+            &Condition::Exists {
+                path: "result.items.0".into()
+            },
+            &c
+        ));
+        assert!(!evaluate(
+            &Condition::Contains {
+                path: "result.missing".into(),
+                needle: "x".into()
+            },
+            &c
+        ));
     }
 
     #[test]
     fn contains() {
         let c = ctx();
-        assert!(evaluate(&Condition::Contains { path: "result.title".into(), needle: "in stock".into() }, &c));
-        assert!(!evaluate(&Condition::Contains { path: "result.title".into(), needle: "sold out".into() }, &c));
-        assert!(evaluate(&Condition::Contains { path: "result.tags".into(), needle: "tax".into() }, &c));
-        assert!(evaluate(&Condition::Contains { path: "result.count".into(), needle: "3".into() }, &c));
+        assert!(evaluate(
+            &Condition::Contains {
+                path: "result.title".into(),
+                needle: "in stock".into()
+            },
+            &c
+        ));
+        assert!(!evaluate(
+            &Condition::Contains {
+                path: "result.title".into(),
+                needle: "sold out".into()
+            },
+            &c
+        ));
+        assert!(evaluate(
+            &Condition::Contains {
+                path: "result.tags".into(),
+                needle: "tax".into()
+            },
+            &c
+        ));
+        assert!(evaluate(
+            &Condition::Contains {
+                path: "result.count".into(),
+                needle: "3".into()
+            },
+            &c
+        ));
     }
 
     #[test]
     fn changed() {
         let c = ctx();
-        assert!(evaluate(&Condition::Changed { path: "result.hash".into() }, &c));
-        assert!(evaluate(&Condition::Changed { path: "result.count".into() }, &c));
-        assert!(evaluate(&Condition::Changed { path: "hash".into() }, &json!({"hash": "b", "last": {"hash": "a"}})));
+        assert!(evaluate(
+            &Condition::Changed {
+                path: "result.hash".into()
+            },
+            &c
+        ));
+        assert!(evaluate(
+            &Condition::Changed {
+                path: "result.count".into()
+            },
+            &c
+        ));
+        assert!(evaluate(
+            &Condition::Changed {
+                path: "hash".into()
+            },
+            &json!({"hash": "b", "last": {"hash": "a"}})
+        ));
         // first run: no last
         let first = json!({"result": {"hash": "a"}, "last": null});
-        assert!(!evaluate(&Condition::Changed { path: "result.hash".into() }, &first));
+        assert!(!evaluate(
+            &Condition::Changed {
+                path: "result.hash".into()
+            },
+            &first
+        ));
         let first2 = json!({"result": {"hash": "a"}});
-        assert!(!evaluate(&Condition::Changed { path: "result.hash".into() }, &first2));
+        assert!(!evaluate(
+            &Condition::Changed {
+                path: "result.hash".into()
+            },
+            &first2
+        ));
         // unchanged
         let same = json!({"result": {"hash": "a"}, "last": {"hash": "a"}});
-        assert!(!evaluate(&Condition::Changed { path: "result.hash".into() }, &same));
+        assert!(!evaluate(
+            &Condition::Changed {
+                path: "result.hash".into()
+            },
+            &same
+        ));
         // event paths have no previous value
-        assert!(!evaluate(&Condition::Changed { path: "event.payload.title".into() }, &c));
+        assert!(!evaluate(
+            &Condition::Changed {
+                path: "event.payload.title".into()
+            },
+            &c
+        ));
         // path vanished from result: not a change we can see
         let gone = json!({"result": {}, "last": {"hash": "a"}});
-        assert!(!evaluate(&Condition::Changed { path: "result.hash".into() }, &gone));
+        assert!(!evaluate(
+            &Condition::Changed {
+                path: "result.hash".into()
+            },
+            &gone
+        ));
     }
 
     #[test]
@@ -310,10 +431,25 @@ mod tests {
         let c = ctx();
         let t = cmp("result.count", Cmp::Eq, json!(3));
         let f = cmp("result.count", Cmp::Eq, json!(4));
-        assert!(evaluate(&Condition::And { all: vec![t.clone(), t.clone()] }, &c));
-        assert!(!evaluate(&Condition::And { all: vec![t.clone(), f.clone()] }, &c));
+        assert!(evaluate(
+            &Condition::And {
+                all: vec![t.clone(), t.clone()]
+            },
+            &c
+        ));
+        assert!(!evaluate(
+            &Condition::And {
+                all: vec![t.clone(), f.clone()]
+            },
+            &c
+        ));
         assert!(evaluate(&Condition::And { all: vec![] }, &c));
-        assert!(evaluate(&Condition::Or { any: vec![f.clone(), t.clone()] }, &c));
+        assert!(evaluate(
+            &Condition::Or {
+                any: vec![f.clone(), t.clone()]
+            },
+            &c
+        ));
         assert!(!evaluate(&Condition::Or { any: vec![] }, &c));
         assert!(evaluate(&Condition::Not { cond: Box::new(f) }, &c));
     }
@@ -335,11 +471,26 @@ mod tests {
         let c = ctx();
         assert_eq!(render("Count: {{result.count}}", &c), "Count: 3");
         assert_eq!(render("{{diff}}", &c), "- Sold out\n+ In stock");
-        assert_eq!(render("Because {{ fuzzy.reason }}.", &c), "Because it says in stock.");
-        assert_eq!(render("{{event.payload.title}} from {{event.payload.correspondent}}", &c), "Steuerbescheid from Finanzamt");
+        assert_eq!(
+            render("Because {{ fuzzy.reason }}.", &c),
+            "Because it says in stock."
+        );
+        assert_eq!(
+            render(
+                "{{event.payload.title}} from {{event.payload.correspondent}}",
+                &c
+            ),
+            "Steuerbescheid from Finanzamt"
+        );
         assert_eq!(render("missing:[{{result.nope}}]", &c), "missing:[]");
-        assert_eq!(render("obj {{result.items.0}}", &c), r#"obj {"title":"first"}"#);
-        assert_eq!(render("unterminated {{result.count", &c), "unterminated {{result.count");
+        assert_eq!(
+            render("obj {{result.items.0}}", &c),
+            r#"obj {"title":"first"}"#
+        );
+        assert_eq!(
+            render("unterminated {{result.count", &c),
+            "unterminated {{result.count"
+        );
         assert_eq!(render("no placeholders", &c), "no placeholders");
         assert_eq!(render("{{result.ok}}", &c), "true");
         assert_eq!(render("ünïcödé {{result.count}} ✓", &c), "ünïcödé 3 ✓");
@@ -348,12 +499,21 @@ mod tests {
     #[test]
     fn render_values_keep_types() {
         let c = ctx();
-        let v = render_value(&json!({"id": "{{result.count}}", "q": "title {{event.payload.title}}", "list": ["{{result.items}}"], "n": 5}), &c);
+        let v = render_value(
+            &json!({"id": "{{result.count}}", "q": "title {{event.payload.title}}", "list": ["{{result.items}}"], "n": 5}),
+            &c,
+        );
         assert_eq!(v["id"], json!(3));
         assert_eq!(v["q"], json!("title Steuerbescheid"));
-        assert_eq!(v["list"][0], json!([{"title": "first"}, {"title": "second"}]));
+        assert_eq!(
+            v["list"][0],
+            json!([{"title": "first"}, {"title": "second"}])
+        );
         assert_eq!(v["n"], json!(5));
-        assert_eq!(render_value(&json!("{{a}} and {{b}}"), &json!({"a": 1, "b": 2})), json!("1 and 2"));
+        assert_eq!(
+            render_value(&json!("{{a}} and {{b}}"), &json!({"a": 1, "b": 2})),
+            json!("1 and 2")
+        );
         assert_eq!(render_value(&json!("{{missing}}"), &json!({})), Value::Null);
     }
 }

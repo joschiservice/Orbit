@@ -2,11 +2,11 @@
 //! [`KvStore`] and a scriptable fake [`IntentInvoker`].
 
 use async_trait::async_trait;
-use orbit_core::{
-    AdapterConfig, AdapterContext, EventBus, IntentCtx, IntentDef, IntentInvoker, KvStore, OrbitConfig, OrbitError,
-    Result,
-};
 use orbit_core::paths::Secrets;
+use orbit_core::{
+    AdapterConfig, AdapterContext, EventBus, IntentCtx, IntentDef, IntentInvoker, KvStore,
+    OrbitConfig, OrbitError, Result,
+};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -18,21 +18,37 @@ pub struct MemoryKv {
 }
 
 impl MemoryKv {
-    pub fn new() -> Arc<Self> { Arc::new(Self::default()) }
-    pub fn len(&self) -> usize { self.map.lock().unwrap().len() }
-    pub fn is_empty(&self) -> bool { self.len() == 0 }
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+    pub fn len(&self) -> usize {
+        self.map.lock().unwrap().len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 #[async_trait]
 impl KvStore for MemoryKv {
     async fn get(&self, namespace: &str, key: &str) -> Option<Value> {
-        self.map.lock().unwrap().get(&(namespace.to_string(), key.to_string())).cloned()
+        self.map
+            .lock()
+            .unwrap()
+            .get(&(namespace.to_string(), key.to_string()))
+            .cloned()
     }
     async fn put(&self, namespace: &str, key: &str, value: Value) {
-        self.map.lock().unwrap().insert((namespace.to_string(), key.to_string()), value);
+        self.map
+            .lock()
+            .unwrap()
+            .insert((namespace.to_string(), key.to_string()), value);
     }
     async fn delete(&self, namespace: &str, key: &str) {
-        self.map.lock().unwrap().remove(&(namespace.to_string(), key.to_string()));
+        self.map
+            .lock()
+            .unwrap()
+            .remove(&(namespace.to_string(), key.to_string()));
     }
 }
 
@@ -47,16 +63,26 @@ pub struct FakeInvoker {
 }
 
 impl FakeInvoker {
-    pub fn new() -> Arc<Self> { Arc::new(Self::default()) }
-    pub fn with_handler(f: impl Fn(&str, &Value) -> Option<Result<Value>> + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(FakeInvoker { calls: Mutex::new(vec![]), handler: Some(Box::new(f)) })
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+    pub fn with_handler(
+        f: impl Fn(&str, &Value) -> Option<Result<Value>> + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(FakeInvoker {
+            calls: Mutex::new(vec![]),
+            handler: Some(Box::new(f)),
+        })
     }
 }
 
 #[async_trait]
 impl IntentInvoker for FakeInvoker {
     async fn invoke(&self, _ctx: IntentCtx, intent: &str, input: Value) -> Result<Value> {
-        self.calls.lock().unwrap().push((intent.to_string(), input.clone()));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((intent.to_string(), input.clone()));
         if let Some(h) = &self.handler {
             if let Some(r) = h(intent, &input) {
                 return r;
@@ -64,7 +90,9 @@ impl IntentInvoker for FakeInvoker {
         }
         Err(OrbitError::not_found(format!("no such intent: {intent}")))
     }
-    async fn list(&self) -> Vec<IntentDef> { vec![] }
+    async fn list(&self) -> Vec<IntentDef> {
+        vec![]
+    }
 }
 
 /// Builder for an `AdapterContext` used in tests.
@@ -85,8 +113,15 @@ pub struct TestContext {
 pub fn temp_cache_dir() -> std::path::PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    std::env::temp_dir().join(format!("orbit-adapter-test-{}-{}-{nanos}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)))
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "orbit-adapter-test-{}-{}-{nanos}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
 impl TestContext {
@@ -119,7 +154,11 @@ impl TestContext {
         let cfg = Arc::new(self.config.clone());
         AdapterContext {
             id: self.id.clone(),
-            config: AdapterConfig { kind: self.kind.clone(), settings: self.settings.clone(), ..Default::default() },
+            config: AdapterConfig {
+                kind: self.kind.clone(),
+                settings: self.settings.clone(),
+                ..Default::default()
+            },
             service: None,
             node_name: "test-node".into(),
             secrets: Arc::new(self.secrets.clone()),

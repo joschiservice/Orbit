@@ -83,7 +83,8 @@ pub struct AccountHandle {
 
 impl AccountHandle {
     pub fn new(spec: AccountSpec) -> Arc<Self> {
-        let tokens = (spec.auth == AuthKind::Oauth).then(|| TokenSource::new(&spec.oauth.clone().unwrap_or_default()));
+        let tokens = (spec.auth == AuthKind::Oauth)
+            .then(|| TokenSource::new(&spec.oauth.clone().unwrap_or_default()));
         let status = AccountStatus {
             id: spec.id.clone(),
             email: spec.email.clone(),
@@ -104,7 +105,10 @@ impl AccountHandle {
     }
 
     pub fn status(&self) -> AccountStatus {
-        self.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn update(&self, f: impl FnOnce(&mut AccountStatus)) {
@@ -122,12 +126,21 @@ impl AccountHandle {
         let spec = &self.spec;
         let creds = match spec.auth {
             AuthKind::Oauth => {
-                let t = self.tokens.as_ref().ok_or_else(|| ImapError::Auth("OAuth credentials missing".into()))?;
-                Creds::AccessToken(t.access_token().await.map_err(|e| ImapError::Auth(e.to_string()))?)
+                let t = self
+                    .tokens
+                    .as_ref()
+                    .ok_or_else(|| ImapError::Auth("OAuth credentials missing".into()))?;
+                Creds::AccessToken(
+                    t.access_token()
+                        .await
+                        .map_err(|e| ImapError::Auth(e.to_string()))?,
+                )
             }
-            AuthKind::AppPassword | AuthKind::Password => Creds::Password(
-                spec.password.clone().filter(|p| !p.is_empty()).ok_or_else(|| ImapError::Auth("no password configured for this account".into()))?,
-            ),
+            AuthKind::AppPassword | AuthKind::Password => {
+                Creds::Password(spec.password.clone().filter(|p| !p.is_empty()).ok_or_else(
+                    || ImapError::Auth("no password configured for this account".into()),
+                )?)
+            }
         };
         let client = imap::connect(&spec.host(), spec.port(), spec.tls()).await?;
         match imap::login(client, spec, &creds).await {
@@ -218,7 +231,11 @@ impl Service {
     fn open_with(data_dir: &Path, readonly: bool) -> Result<Arc<Self>> {
         std::fs::create_dir_all(data_dir)?;
         let db = Db::open(&data_dir.join("state.db"))?;
-        let index = if readonly { MailIndex::open_readonly(&data_dir.join("index"))? } else { MailIndex::open(&data_dir.join("index"))? };
+        let index = if readonly {
+            MailIndex::open_readonly(&data_dir.join("index"))?
+        } else {
+            MailIndex::open(&data_dir.join("index"))?
+        };
         let blobs = BlobStore::open(&data_dir.join("blobs"))?;
         let (events, _) = broadcast::channel(1024);
         let svc = Arc::new(Service {
@@ -268,23 +285,41 @@ impl Service {
     pub async fn commit(self: &Arc<Self>) -> Result<()> {
         let _g = self.commit_lock.lock().await;
         let s = self.clone();
-        tokio::task::spawn_blocking(move || s.index.commit()).await.map_err(|e| anyhow!("commit task: {e}"))?
+        tokio::task::spawn_blocking(move || s.index.commit())
+            .await
+            .map_err(|e| anyhow!("commit task: {e}"))?
     }
 
     pub fn emit(&self, name: &str, data: Value) {
-        let _ = self.events.send(ServiceEvent { name: name.into(), data });
+        let _ = self.events.send(ServiceEvent {
+            name: name.into(),
+            data,
+        });
     }
 
     pub fn accounts_rev(&self) -> String {
-        self.accounts_rev.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.accounts_rev
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn handle(&self, id: &str) -> Option<Arc<AccountHandle>> {
-        self.accounts.read().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
+        self.accounts
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .cloned()
     }
 
     pub fn handles(&self) -> Vec<Arc<AccountHandle>> {
-        let mut v: Vec<_> = self.accounts.read().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        let mut v: Vec<_> = self
+            .accounts
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect();
         v.sort_by(|a, b| a.spec.id.cmp(&b.spec.id));
         v
     }
@@ -310,7 +345,11 @@ impl Service {
         map.retain(|id, _| ids.contains(id));
         for spec in specs {
             let fp = spec.fingerprint();
-            if map.get(&spec.id).map(|h| h.fingerprint == fp).unwrap_or(false) {
+            if map
+                .get(&spec.id)
+                .map(|h| h.fingerprint == fp)
+                .unwrap_or(false)
+            {
                 continue;
             }
             if let Some(old) = map.remove(&spec.id) {
@@ -318,7 +357,8 @@ impl Service {
                 old.stop();
             }
             let provider = format!("{:?}", spec.provider).to_lowercase();
-            self.db.upsert_account(&spec.id, &spec.email, &provider, spec.mode.as_str())?;
+            self.db
+                .upsert_account(&spec.id, &spec.email, &provider, spec.mode.as_str())?;
             let h = AccountHandle::new(spec);
             self.refresh_counts(&h);
             let task = tokio::spawn(crate::sync::run(self.clone(), h.clone()));
@@ -327,7 +367,11 @@ impl Service {
         }
         drop(map);
         self.db.deactivate_others(&ids)?;
-        let mut fps: Vec<String> = self.handles().iter().map(|h| format!("{}={}", h.spec.id, h.fingerprint)).collect();
+        let mut fps: Vec<String> = self
+            .handles()
+            .iter()
+            .map(|h| format!("{}={}", h.spec.id, h.fingerprint))
+            .collect();
         fps.sort();
         let rev = {
             use sha2::Digest;
@@ -339,7 +383,13 @@ impl Service {
 
     /// Stop every sync task and commit the index.
     pub async fn shutdown(self: &Arc<Self>) {
-        let hs: Vec<_> = self.accounts.write().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, h)| h).collect();
+        let hs: Vec<_> = self
+            .accounts
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain()
+            .map(|(_, h)| h)
+            .collect();
         for h in hs {
             h.stop();
         }
@@ -357,9 +407,17 @@ impl Service {
     pub fn refresh_counts(&self, h: &AccountHandle) {
         let messages = self.db.count_messages(&h.spec.id).unwrap_or(0);
         let deleted = self.db.count_deleted(&h.spec.id).unwrap_or(0);
-        let last = self.db.account(&h.spec.id).ok().flatten().and_then(|a| a.last_sync_ms);
+        let last = self
+            .db
+            .account(&h.spec.id)
+            .ok()
+            .flatten()
+            .and_then(|a| a.last_sync_ms);
         h.update(|s| {
-            s.counts = Counts { messages, deleted_on_server: deleted };
+            s.counts = Counts {
+                messages,
+                deleted_on_server: deleted,
+            };
             if s.last_sync_ms.is_none() {
                 s.last_sync_ms = last;
             }
@@ -379,7 +437,9 @@ impl Service {
     /// Wake one account's (or every account's) sync task.
     pub fn request_sync(&self, id: Option<&str>) -> Result<usize> {
         let hs: Vec<_> = match id {
-            Some(id) => vec![self.handle(id).ok_or_else(|| anyhow!("unknown account {id}"))?],
+            Some(id) => vec![self
+                .handle(id)
+                .ok_or_else(|| anyhow!("unknown account {id}"))?],
             None => self.handles(),
         };
         for h in &hs {
@@ -403,7 +463,12 @@ impl Service {
             cc: m.cc.clone(),
             subject: m.subject.clone(),
             body: body.to_string(),
-            attachment_names: m.attachments.iter().filter(|a| !a.filename.is_empty()).map(|a| a.filename.clone()).collect(),
+            attachment_names: m
+                .attachments
+                .iter()
+                .filter(|a| !a.filename.is_empty())
+                .map(|a| a.filename.clone())
+                .collect(),
             attachment_text: attachment_text.to_string(),
             labels: m.labels.clone(),
             has_attachment: m.has_attachments,
@@ -419,7 +484,9 @@ impl Service {
     pub fn repair_charsets(&self) -> Result<u64> {
         let mut n = 0;
         for id in self.db.undecoded_ids()? {
-            let Some(old) = self.db.message(&id)? else { continue };
+            let Some(old) = self.db.message(&id)? else {
+                continue;
+            };
             let mut m = old.clone();
             let raw = m.blob.as_ref().and_then(|sha| self.blobs.get(sha).ok());
             match &raw {
@@ -430,7 +497,12 @@ impl Service {
                     m.to = p.to;
                     m.cc = p.cc;
                     m.snippet = mime::preview(&p.text, FULL_SNIPPET_CHARS);
-                    m.lang = crate::index::detect_lang(&format!("{}\n{}", m.subject, mime::truncate_chars(&p.text, 3000))).map(String::from);
+                    m.lang = crate::index::detect_lang(&format!(
+                        "{}\n{}",
+                        m.subject,
+                        mime::truncate_chars(&p.text, 3000)
+                    ))
+                    .map(String::from);
                 }
                 None => {
                     m.subject = mime::header_text(&m.subject);
@@ -470,7 +542,9 @@ impl Service {
         }
     }
 
-    pub fn semantic_status(&self) -> Option<crate::semantic::SemanticStatus> { self.semantic.get().map(|s| s.status()) }
+    pub fn semantic_status(&self) -> Option<crate::semantic::SemanticStatus> {
+        self.semantic.get().map(|s| s.status())
+    }
 
     /// Plain text of a message for embedding: from the archived blob, else the stored snippet.
     pub(crate) fn body_text(&self, m: &MessageRow) -> String {
@@ -484,7 +558,11 @@ impl Service {
     /// every message's similarity (to score keyword hits). `None` when semantic search
     /// can't run (not enabled, nothing indexed yet, Local AI away); keyword search then
     /// works alone.
-    async fn semantic_ids(self: &Arc<Self>, node: &query::Node, accounts: &[String]) -> Option<(Vec<(String, f32)>, HashMap<String, f32>)> {
+    async fn semantic_ids(
+        self: &Arc<Self>,
+        node: &query::Node,
+        accounts: &[String],
+    ) -> Option<(Vec<(String, f32)>, HashMap<String, f32>)> {
         let sem = self.semantic.get()?;
         let model = {
             let idx = sem.index.read().unwrap();
@@ -494,7 +572,12 @@ impl Service {
             idx.model.clone()
         };
         let text = node.free_text();
-        let (got, v) = match tokio::time::timeout(Duration::from_secs(10), sem.embedder.embed(&[text], "query")).await {
+        let (got, v) = match tokio::time::timeout(
+            Duration::from_secs(10),
+            sem.embedder.embed(&[text], "query"),
+        )
+        .await
+        {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
                 tracing::debug!("semantic search skipped: {e}");
@@ -508,13 +591,27 @@ impl Service {
         let all = sem.index.read().unwrap().similarities(&v[0]);
         // Weak matches only add noise: keep those close to the best one.
         let best = all.first().map(|c| c.1).unwrap_or(0.0);
-        let cands: Vec<(String, f32)> =
-            all.iter().take(SEMANTIC_CANDIDATES).filter(|c| c.1 >= SEMANTIC_MIN && c.1 >= best - SEMANTIC_SPREAD).cloned().collect();
+        let cands: Vec<(String, f32)> = all
+            .iter()
+            .take(SEMANTIC_CANDIDATES)
+            .filter(|c| c.1 >= SEMANTIC_MIN && c.1 >= best - SEMANTIC_SPREAD)
+            .cloned()
+            .collect();
         let s = self.clone();
         let ids: Vec<String> = cands.iter().map(|c| c.0.clone()).collect();
         let (filter, accounts2) = (node.without_free_text(), accounts.to_vec());
-        let allowed = tokio::task::spawn_blocking(move || s.index.filter_ids(&filter, &accounts2, &ids)).await.ok()?.ok()?;
-        Some((cands.into_iter().filter(|c| allowed.contains(&c.0)).collect(), all.into_iter().collect()))
+        let allowed =
+            tokio::task::spawn_blocking(move || s.index.filter_ids(&filter, &accounts2, &ids))
+                .await
+                .ok()?
+                .ok()?;
+        Some((
+            cands
+                .into_iter()
+                .filter(|c| allowed.contains(&c.0))
+                .collect(),
+            all.into_iter().collect(),
+        ))
     }
 
     /// Re-derive the index document of a message from its blob (full) or snippet (light).
@@ -523,7 +620,11 @@ impl Service {
             Some(sha) => {
                 let raw = self.blobs.get(sha)?;
                 let p = mime::parse(&raw);
-                let att = if m.has_attachments { mime::attachment_text(&raw) } else { String::new() };
+                let att = if m.has_attachments {
+                    mime::attachment_text(&raw)
+                } else {
+                    String::new()
+                };
                 (p.text, att)
             }
             None => (m.snippet.clone(), String::new()),
@@ -567,7 +668,13 @@ impl Service {
         if !live.is_empty() {
             return live;
         }
-        self.db.accounts().unwrap_or_default().into_iter().filter(|a| a.active).map(|a| a.id).collect()
+        self.db
+            .accounts()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|a| a.active)
+            .map(|a| a.id)
+            .collect()
     }
 
     pub fn hit_from_row(m: &MessageRow, snippet: String, score: f32, source: &str) -> Hit {
@@ -589,12 +696,25 @@ impl Service {
     }
 
     /// `POST /v1/search`.
-    pub async fn search(self: &Arc<Self>, q: &str, account: Option<&str>, limit: usize, offset: usize) -> Result<SearchResponse> {
+    pub async fn search(
+        self: &Arc<Self>,
+        q: &str,
+        account: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<SearchResponse> {
         self.search_with(q, account, limit, offset, true).await
     }
 
     /// [`Service::search`]; `semantic: false` uses keywords only.
-    pub async fn search_with(self: &Arc<Self>, q: &str, account: Option<&str>, limit: usize, offset: usize, semantic: bool) -> Result<SearchResponse> {
+    pub async fn search_with(
+        self: &Arc<Self>,
+        q: &str,
+        account: Option<&str>,
+        limit: usize,
+        offset: usize,
+        semantic: bool,
+    ) -> Result<SearchResponse> {
         let node = query::parse(q)?;
         let mut allowed = self.active_accounts();
         if let Some(a) = account.filter(|a| !a.is_empty()) {
@@ -606,13 +726,40 @@ impl Service {
         }
         let limit = limit.clamp(1, 200);
         // Free-text searches on the first page also match by meaning (fused with keywords).
-        let semantic = if semantic && offset == 0 && node.has_free_text() { self.semantic_ids(&node, &allowed).await } else { None };
-        let kw_limit = if semantic.is_some() { limit.max(SEMANTIC_CANDIDATES) } else { limit };
+        let semantic = if semantic && offset == 0 && node.has_free_text() {
+            self.semantic_ids(&node, &allowed).await
+        } else {
+            None
+        };
+        let kw_limit = if semantic.is_some() {
+            limit.max(SEMANTIC_CANDIDATES)
+        } else {
+            limit
+        };
         let s = self.clone();
         let (n2, allowed2) = (node.clone(), allowed.clone());
-        let res = tokio::task::spawn_blocking(move || s.index.search(&n2, &SearchOpts { accounts: allowed2, limit: kw_limit, offset })).await??;
-        let mut out = SearchResponse { total: res.total, fuzzy: res.fuzzy, semantic: semantic.is_some(), ..Default::default() };
-        let snippets: HashMap<String, String> = res.hits.iter().map(|h| (h.id.clone(), h.snippet.clone())).collect();
+        let res = tokio::task::spawn_blocking(move || {
+            s.index.search(
+                &n2,
+                &SearchOpts {
+                    accounts: allowed2,
+                    limit: kw_limit,
+                    offset,
+                },
+            )
+        })
+        .await??;
+        let mut out = SearchResponse {
+            total: res.total,
+            fuzzy: res.fuzzy,
+            semantic: semantic.is_some(),
+            ..Default::default()
+        };
+        let snippets: HashMap<String, String> = res
+            .hits
+            .iter()
+            .map(|h| (h.id.clone(), h.snippet.clone()))
+            .collect();
         let ranked: Vec<(String, f32)> = match semantic {
             Some((meaning, sims)) => {
                 let kw: Vec<String> = res.hits.iter().map(|h| h.id.clone()).collect();
@@ -624,27 +771,46 @@ impl Service {
         };
         for (id, score) in ranked {
             if let Some(m) = self.db.message(&id)? {
-                let snippet = snippets.get(&id).filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| m.snippet.chars().take(220).collect());
-                out.hits.push(Self::hit_from_row(&m, snippet, score, "local"));
+                let snippet = snippets
+                    .get(&id)
+                    .filter(|s| !s.is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| m.snippet.chars().take(220).collect());
+                out.hits
+                    .push(Self::hit_from_row(&m, snippet, score, "local"));
             }
         }
         // Light accounts: older mail lives only on the server.
         if offset == 0 && !node.is_empty() {
-            let light: Vec<Arc<AccountHandle>> =
-                self.handles().into_iter().filter(|h| h.spec.mode == Mode::Light && allowed.contains(&h.spec.id)).collect();
+            let light: Vec<Arc<AccountHandle>> = self
+                .handles()
+                .into_iter()
+                .filter(|h| h.spec.mode == Mode::Light && allowed.contains(&h.spec.id))
+                .collect();
             for h in light {
                 let cutoff = orbit_core::now_ms() - h.spec.light_days() as i64 * 86_400_000;
-                if node.lower_date_bound().map(|b| b >= cutoff).unwrap_or(false) {
+                if node
+                    .lower_date_bound()
+                    .map(|b| b >= cutoff)
+                    .unwrap_or(false)
+                {
                     continue; // the query only covers the locally kept window
                 }
-                match tokio::time::timeout(Duration::from_secs(25), crate::sync::server_search(self, &h, &node, q, cutoff, limit)).await {
+                match tokio::time::timeout(
+                    Duration::from_secs(25),
+                    crate::sync::server_search(self, &h, &node, q, cutoff, limit),
+                )
+                .await
+                {
                     Ok(Ok(hits)) => {
                         out.total += hits.len();
                         let room = limit.saturating_sub(out.hits.len());
                         out.hits.extend(hits.into_iter().take(room));
                     }
                     Ok(Err(e)) => out.server_errors.push(format!("{}: {e}", h.spec.id)),
-                    Err(_) => out.server_errors.push(format!("{}: server search timed out", h.spec.id)),
+                    Err(_) => out
+                        .server_errors
+                        .push(format!("{}: server search timed out", h.spec.id)),
                 }
             }
         }
@@ -656,14 +822,23 @@ impl Service {
     /// Raw RFC 5322 bytes: from the blob archive, else fetched from the server.
     pub async fn raw(self: &Arc<Self>, id: &str) -> Result<Vec<u8>> {
         if let Some(loc) = crate::sync::ServerRef::parse(id) {
-            let h = self.handle(&loc.account).ok_or_else(|| anyhow!("account {} is not configured", loc.account))?;
-            return crate::sync::fetch_raw(&h, &loc.folder, loc.uidvalidity, loc.uid).await.map_err(|e| anyhow!("{e}"));
+            let h = self
+                .handle(&loc.account)
+                .ok_or_else(|| anyhow!("account {} is not configured", loc.account))?;
+            return crate::sync::fetch_raw(&h, &loc.folder, loc.uidvalidity, loc.uid)
+                .await
+                .map_err(|e| anyhow!("{e}"));
         }
-        let m = self.db.message(id)?.ok_or_else(|| NotFound(format!("no message {id}")))?;
+        let m = self
+            .db
+            .message(id)?
+            .ok_or_else(|| NotFound(format!("no message {id}")))?;
         if let Some(sha) = &m.blob {
             return Ok(self.blobs.get(sha)?);
         }
-        let h = self.handle(&m.account).ok_or_else(|| anyhow!("account {} is not configured", m.account))?;
+        let h = self
+            .handle(&m.account)
+            .ok_or_else(|| anyhow!("account {} is not configured", m.account))?;
         let mut last = anyhow!("message {id} is not on the server any more");
         for (folder, uidvalidity, uid) in self.db.locations_of(id)? {
             match crate::sync::fetch_raw(&h, &folder, uidvalidity, uid).await {
@@ -676,7 +851,10 @@ impl Service {
 
     fn web_url(&self, m: &MessageRow) -> Option<String> {
         let h = self.handle(&m.account);
-        let email = h.as_ref().map(|h| h.spec.email.clone()).or_else(|| self.db.account(&m.account).ok().flatten().map(|a| a.email))?;
+        let email = h
+            .as_ref()
+            .map(|h| h.spec.email.clone())
+            .or_else(|| self.db.account(&m.account).ok().flatten().map(|a| a.email))?;
         let gmail = h.map(|h| h.spec.is_gmail()).unwrap_or(m.gm_msgid.is_some());
         match (gmail, m.gm_msgid) {
             (true, Some(g)) => Some(format!("https://mail.google.com/mail/u/{email}/#all/{g:x}")),
@@ -689,7 +867,8 @@ impl Service {
         let (row, source) = match self.db.message(id)? {
             Some(m) => (m, "local"),
             None => {
-                let loc = crate::sync::ServerRef::parse(id).ok_or_else(|| NotFound(format!("no message {id}")))?;
+                let loc = crate::sync::ServerRef::parse(id)
+                    .ok_or_else(|| NotFound(format!("no message {id}")))?;
                 let raw = self.raw(id).await?;
                 (crate::sync::row_from_raw(&loc.account, id, &raw), "server")
             }
@@ -739,7 +918,11 @@ impl Service {
     }
 
     /// `GET /v1/messages/{id}/attachments/{index}` → (info, bytes).
-    pub async fn attachment(self: &Arc<Self>, id: &str, index: usize) -> Result<(mime::AttachmentInfo, Vec<u8>)> {
+    pub async fn attachment(
+        self: &Arc<Self>,
+        id: &str,
+        index: usize,
+    ) -> Result<(mime::AttachmentInfo, Vec<u8>)> {
         let raw = self.raw(id).await?;
         tokio::task::spawn_blocking(move || mime::attachment(&raw, index))
             .await?
@@ -752,8 +935,13 @@ impl Service {
         if msgs.is_empty() {
             return Err(NotFound(format!("no thread {thread_id}")).into());
         }
-        let items: Vec<Hit> = msgs.iter().map(|m| Self::hit_from_row(m, m.snippet.chars().take(220).collect(), 0.0, "local")).collect();
-        Ok(json!({"thread_id": thread_id, "subject": msgs[0].subject, "count": items.len(), "messages": items}))
+        let items: Vec<Hit> = msgs
+            .iter()
+            .map(|m| Self::hit_from_row(m, m.snippet.chars().take(220).collect(), 0.0, "local"))
+            .collect();
+        Ok(
+            json!({"thread_id": thread_id, "subject": msgs[0].subject, "count": items.len(), "messages": items}),
+        )
     }
 
     /// `orbit-mail stats`.
@@ -762,12 +950,29 @@ impl Service {
         let dir_size = |p: &Path| -> u64 {
             fn rec(p: &Path) -> u64 {
                 std::fs::read_dir(p)
-                    .map(|rd| rd.flatten().map(|e| if e.path().is_dir() { rec(&e.path()) } else { e.metadata().map(|m| m.len()).unwrap_or(0) }).sum())
+                    .map(|rd| {
+                        rd.flatten()
+                            .map(|e| {
+                                if e.path().is_dir() {
+                                    rec(&e.path())
+                                } else {
+                                    e.metadata().map(|m| m.len()).unwrap_or(0)
+                                }
+                            })
+                            .sum()
+                    })
                     .unwrap_or(0)
             }
             rec(p)
         };
-        let db_bytes: u64 = ["state.db", "state.db-wal"].iter().map(|f| std::fs::metadata(self.data_dir.join(f)).map(|m| m.len()).unwrap_or(0)).sum();
+        let db_bytes: u64 = ["state.db", "state.db-wal"]
+            .iter()
+            .map(|f| {
+                std::fs::metadata(self.data_dir.join(f))
+                    .map(|m| m.len())
+                    .unwrap_or(0)
+            })
+            .sum();
         let accounts: Vec<Value> = self
             .db
             .accounts()?

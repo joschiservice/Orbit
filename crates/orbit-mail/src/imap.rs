@@ -51,7 +51,10 @@ impl ImapError {
 
 fn throttle_hint(msg: &str) -> bool {
     let m = msg.to_ascii_lowercase();
-    m.contains("[throttled]") || m.contains("too many simultaneous") || m.contains("bandwidth") || m.contains("[overquota]")
+    m.contains("[throttled]")
+        || m.contains("too many simultaneous")
+        || m.contains("bandwidth")
+        || m.contains("[overquota]")
 }
 
 impl From<async_imap::error::Error> for ImapError {
@@ -90,17 +93,25 @@ pub fn classify_login_error(provider: Provider, auth: AuthKind, raw: &str) -> Im
         return ImapError::Throttled(raw.to_string());
     }
     let gmail = provider == Provider::Gmail;
-    let msg = if m.contains("application-specific password required") || m.contains("app password") && m.contains("required") {
+    let msg = if m.contains("application-specific password required")
+        || m.contains("app password") && m.contains("required")
+    {
         "Gmail requires an app password for IMAP: turn on 2-Step Verification for the Google account \
          (myaccount.google.com/security), then create an app password at https://myaccount.google.com/apppasswords \
          and use it instead of your Google password."
             .to_string()
-    } else if m.contains("not enabled for imap") || m.contains("imap access is disabled") || m.contains("imap is disabled") {
+    } else if m.contains("not enabled for imap")
+        || m.contains("imap access is disabled")
+        || m.contains("imap is disabled")
+    {
         "IMAP is disabled for this account. Google Workspace: an administrator must allow IMAP \
          (Admin console → Apps → Google Workspace → Gmail → End User Access → POP and IMAP access). \
          Personal Gmail: Settings → See all settings → Forwarding and POP/IMAP → Enable IMAP."
             .to_string()
-    } else if m.contains("web login required") || m.contains("log in via your web browser") || m.contains("webloginrequired") {
+    } else if m.contains("web login required")
+        || m.contains("log in via your web browser")
+        || m.contains("webloginrequired")
+    {
         "Google blocked the sign-in and wants a browser login first: sign in once at https://mail.google.com \
          (and confirm any security prompt), then try again."
             .to_string()
@@ -114,7 +125,11 @@ pub fn classify_login_error(provider: Provider, auth: AuthKind, raw: &str) -> Im
          work over IMAP). Create a new one at https://myaccount.google.com/apppasswords — it needs 2-Step Verification. \
          For Google Workspace accounts, also check that IMAP is allowed for your domain."
             .to_string()
-    } else if m.contains("authenticationfailed") || m.contains("invalid credentials") || m.contains("login failed") || m.contains("authentication failed") {
+    } else if m.contains("authenticationfailed")
+        || m.contains("invalid credentials")
+        || m.contains("login failed")
+        || m.contains("authentication failed")
+    {
         format!("login rejected: wrong user name or password ({raw})")
     } else {
         format!("login rejected: {raw}")
@@ -140,7 +155,11 @@ impl std::fmt::Debug for MailStream {
 }
 
 impl AsyncRead for MailStream {
-    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
             MailStream::Plain(s) => Pin::new(s).poll_read(cx, buf),
             MailStream::Tls(s) => Pin::new(s.as_mut()).poll_read(cx, buf),
@@ -149,7 +168,11 @@ impl AsyncRead for MailStream {
 }
 
 impl AsyncWrite for MailStream {
-    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
         match self.get_mut() {
             MailStream::Plain(s) => Pin::new(s).poll_write(cx, buf),
             MailStream::Tls(s) => Pin::new(s.as_mut()).poll_write(cx, buf),
@@ -177,18 +200,21 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
     CFG.get_or_init(|| {
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .expect("ring supports the default protocol versions")
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("ring supports the default protocol versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
         Arc::new(cfg)
     })
     .clone()
 }
 
 async fn tls_wrap(host: &str, tcp: TcpStream) -> Result<MailStream, ImapError> {
-    let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| ImapError::Tls(format!("invalid server name {host}: {e}")))?;
+    let name = rustls::pki_types::ServerName::try_from(host.to_string())
+        .map_err(|e| ImapError::Tls(format!("invalid server name {host}: {e}")))?;
     let tls = tokio_rustls::TlsConnector::from(tls_config())
         .connect(name, tcp)
         .await
@@ -209,15 +235,27 @@ pub async fn connect(host: &str, port: u16, tls: TlsMode) -> Result<Client, Imap
         TlsMode::None | TlsMode::Starttls => MailStream::Plain(tcp),
     };
     let mut client = async_imap::Client::new(stream);
-    let greeting = timed("greeting", CONNECT_TIMEOUT, async { client.read_response().await.map_err(ImapError::from) }).await?;
+    let greeting = timed("greeting", CONNECT_TIMEOUT, async {
+        client.read_response().await.map_err(ImapError::from)
+    })
+    .await?;
     if greeting.is_none() {
-        return Err(ImapError::Connect(format!("{addr}: connection closed before the greeting")));
+        return Err(ImapError::Connect(format!(
+            "{addr}: connection closed before the greeting"
+        )));
     }
     if tls != TlsMode::Starttls {
         return Ok(client);
     }
-    timed("STARTTLS", CONNECT_TIMEOUT, client.run_command_and_check_ok("STARTTLS", None)).await?;
-    let MailStream::Plain(tcp) = client.into_inner() else { unreachable!("plain before STARTTLS") };
+    timed(
+        "STARTTLS",
+        CONNECT_TIMEOUT,
+        client.run_command_and_check_ok("STARTTLS", None),
+    )
+    .await?;
+    let MailStream::Plain(tcp) = client.into_inner() else {
+        unreachable!("plain before STARTTLS")
+    };
     Ok(async_imap::Client::new(tls_wrap(host, tcp).await?))
 }
 
@@ -243,14 +281,20 @@ impl async_imap::Authenticator for XOAuth2 {
 }
 
 /// LOGIN or AUTHENTICATE XOAUTH2. Errors are classified (see [`classify_login_error`]).
-pub async fn login(client: Client, spec: &AccountSpec, creds: &Creds) -> Result<Session, ImapError> {
+pub async fn login(
+    client: Client,
+    spec: &AccountSpec,
+    creds: &Creds,
+) -> Result<Session, ImapError> {
     let user = spec.username();
     let res = match creds {
-        Creds::Password(p) => {
-            tokio::time::timeout(COMMAND_TIMEOUT, client.login(&user, p)).await.map_err(|_| ImapError::Timeout("LOGIN".into()))?
-        }
+        Creds::Password(p) => tokio::time::timeout(COMMAND_TIMEOUT, client.login(&user, p))
+            .await
+            .map_err(|_| ImapError::Timeout("LOGIN".into()))?,
         Creds::AccessToken(t) => {
-            let auth = XOAuth2 { initial: Some(crate::oauth::xoauth2_string(&user, t)) };
+            let auth = XOAuth2 {
+                initial: Some(crate::oauth::xoauth2_string(&user, t)),
+            };
             tokio::time::timeout(COMMAND_TIMEOUT, client.authenticate("XOAUTH2", auth))
                 .await
                 .map_err(|_| ImapError::Timeout("AUTHENTICATE".into()))?
@@ -258,7 +302,11 @@ pub async fn login(client: Client, spec: &AccountSpec, creds: &Creds) -> Result<
     };
     match res {
         Ok(s) => Ok(s),
-        Err((e, _)) => Err(classify_login_error(spec.provider, spec.auth, &e.to_string())),
+        Err((e, _)) => Err(classify_login_error(
+            spec.provider,
+            spec.auth,
+            &e.to_string(),
+        )),
     }
 }
 
@@ -307,7 +355,13 @@ pub async fn server_info(sess: &mut Session) -> Result<ServerInfo, ImapError> {
 
 /// Enable CONDSTORE so EXAMINE reports HIGHESTMODSEQ (RFC 7162 §3.1). Ignored on failure.
 pub async fn enable_condstore(sess: &mut Session) -> bool {
-    timed("ENABLE", COMMAND_TIMEOUT, sess.run_command_and_check_ok("ENABLE CONDSTORE")).await.is_ok()
+    timed(
+        "ENABLE",
+        COMMAND_TIMEOUT,
+        sess.run_command_and_check_ok("ENABLE CONDSTORE"),
+    )
+    .await
+    .is_ok()
 }
 
 // ---------------------------------------------------------------- folders
@@ -351,7 +405,13 @@ pub async fn list_folders(sess: &mut Session) -> Result<Vec<Folder>, ImapError> 
         let stream = sess.list(Some(""), Some("*")).await?;
         let names: Vec<async_imap::types::Name> = stream.try_collect().await?;
         Ok::<_, async_imap::error::Error>(
-            names.iter().map(|n| Folder { name: n.name().to_string(), attrs: n.attributes().iter().map(attr_name).collect() }).collect(),
+            names
+                .iter()
+                .map(|n| Folder {
+                    name: n.name().to_string(),
+                    attrs: n.attributes().iter().map(attr_name).collect(),
+                })
+                .collect(),
         )
     };
     timed("LIST", COMMAND_TIMEOUT, fut).await
@@ -363,22 +423,45 @@ pub fn special_use<'a>(folders: &'a [Folder], attr: &str) -> Option<&'a Folder> 
 }
 
 /// Fallback names for the sent folder on servers without SPECIAL-USE.
-pub const SENT_NAMES: &[&str] = &["Sent", "Sent Items", "Sent Messages", "Sent Mail", "INBOX.Sent", "Gesendet", "Gesendete Elemente", "Gesendete Objekte"];
+pub const SENT_NAMES: &[&str] = &[
+    "Sent",
+    "Sent Items",
+    "Sent Messages",
+    "Sent Mail",
+    "INBOX.Sent",
+    "Gesendet",
+    "Gesendete Elemente",
+    "Gesendete Objekte",
+];
 
 pub fn sent_folder(folders: &[Folder]) -> Option<String> {
     special_use(folders, "\\sent")
         .map(|f| f.name.clone())
-        .or_else(|| SENT_NAMES.iter().find_map(|n| folders.iter().find(|f| f.name.eq_ignore_ascii_case(n) && f.selectable()).map(|f| f.name.clone())))
+        .or_else(|| {
+            SENT_NAMES.iter().find_map(|n| {
+                folders
+                    .iter()
+                    .find(|f| f.name.eq_ignore_ascii_case(n) && f.selectable())
+                    .map(|f| f.name.clone())
+            })
+        })
 }
 
 /// Gmail's All Mail folder, found by its `\All` attribute (the name is localized, e.g.
 /// "[Gmail]/Alle Nachrichten"). Falls back to "[Gmail]/All Mail" / "[Google Mail]/All Mail".
 pub fn all_mail_folder(folders: &[Folder]) -> Option<String> {
-    special_use(folders, "\\all").map(|f| f.name.clone()).or_else(|| {
-        ["[Gmail]/All Mail", "[Google Mail]/All Mail"]
-            .iter()
-            .find_map(|n| folders.iter().find(|f| f.name == *n).map(|f| f.name.clone()))
-    })
+    special_use(folders, "\\all")
+        .map(|f| f.name.clone())
+        .or_else(|| {
+            ["[Gmail]/All Mail", "[Google Mail]/All Mail"]
+                .iter()
+                .find_map(|n| {
+                    folders
+                        .iter()
+                        .find(|f| f.name == *n)
+                        .map(|f| f.name.clone())
+                })
+        })
 }
 
 /// Quote a mailbox name for a command (async-imap does the same for its own commands).
@@ -418,13 +501,20 @@ pub struct FetchedMsg {
 }
 
 pub fn parse_internal_date(s: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_str(s.trim(), "%d-%b-%Y %H:%M:%S %z").ok().map(|d| d.timestamp_millis())
+    chrono::DateTime::parse_from_str(s.trim(), "%d-%b-%Y %H:%M:%S %z")
+        .ok()
+        .map(|d| d.timestamp_millis())
 }
 
 /// Extract a [`FetchedMsg`] from a parsed `FETCH` response.
 pub fn fetched_from_response(r: &Response<'_>) -> Option<FetchedMsg> {
-    let Response::Fetch(seq, attrs) = r else { return None };
-    let mut m = FetchedMsg { seq: *seq, ..Default::default() };
+    let Response::Fetch(seq, attrs) = r else {
+        return None;
+    };
+    let mut m = FetchedMsg {
+        seq: *seq,
+        ..Default::default()
+    };
     for a in attrs {
         match a {
             AttributeValue::Uid(u) => m.uid = Some(*u),
@@ -434,7 +524,9 @@ pub fn fetched_from_response(r: &Response<'_>) -> Option<FetchedMsg> {
             AttributeValue::InternalDate(d) => m.internal_date_ms = parse_internal_date(d),
             AttributeValue::GmailMsgId(id) => m.gm_msgid = Some(*id),
             AttributeValue::GmailThrId(id) => m.gm_thrid = Some(*id),
-            AttributeValue::GmailLabels(l) => m.gm_labels = Some(l.iter().map(|x| x.to_string()).collect()),
+            AttributeValue::GmailLabels(l) => {
+                m.gm_labels = Some(l.iter().map(|x| x.to_string()).collect())
+            }
             AttributeValue::BodySection { section, data, .. } => {
                 let bytes = data.as_ref().map(|d| d.to_vec()).unwrap_or_default();
                 if section.is_none() {
@@ -453,7 +545,11 @@ pub fn fetched_from_response(r: &Response<'_>) -> Option<FetchedMsg> {
 
 fn status_error(status: &Status, outcome: &imap_proto::Outcome<'_>) -> ImapError {
     let info = outcome.information.as_deref().unwrap_or("").to_string();
-    let code = outcome.code.as_ref().map(|c| format!("{c:?} ")).unwrap_or_default();
+    let code = outcome
+        .code
+        .as_ref()
+        .map(|c| format!("{c:?} "))
+        .unwrap_or_default();
     let msg = format!("{status:?}: {code}{info}");
     if throttle_hint(&msg) || matches!(status, Status::Bye) {
         ImapError::Throttled(msg)
@@ -474,25 +570,38 @@ where
                 return Err(ImapError::Protocol("connection lost".into()));
             };
             match r.parsed() {
-                Response::Done { tag, status, outcome } if *tag == id => {
+                Response::Done {
+                    tag,
+                    status,
+                    outcome,
+                } if *tag == id => {
                     return match status {
                         Status::Ok => Ok(()),
                         s => Err(status_error(s, outcome)),
                     };
                 }
-                Response::Data { status: Status::Bye, outcome } => return Err(status_error(&Status::Bye, outcome)),
+                Response::Data {
+                    status: Status::Bye,
+                    outcome,
+                } => return Err(status_error(&Status::Bye, outcome)),
                 other => f(other),
             }
         }
     };
     match tokio::time::timeout(COMMAND_TIMEOUT, fut).await {
         Ok(r) => r,
-        Err(_) => Err(ImapError::Timeout(cmd.split_whitespace().take(2).collect::<Vec<_>>().join(" "))),
+        Err(_) => Err(ImapError::Timeout(
+            cmd.split_whitespace().take(2).collect::<Vec<_>>().join(" "),
+        )),
     }
 }
 
 /// `UID FETCH <set> <items>`; also reports untagged EXPUNGE sequence numbers via `expunged`.
-pub async fn uid_fetch(sess: &mut Session, set: &str, items: &str) -> Result<Vec<FetchedMsg>, ImapError> {
+pub async fn uid_fetch(
+    sess: &mut Session,
+    set: &str,
+    items: &str,
+) -> Result<Vec<FetchedMsg>, ImapError> {
     let mut out = Vec::new();
     run_raw(sess, &format!("UID FETCH {set} {items}"), |r| {
         if let Some(m) = fetched_from_response(r) {
@@ -573,7 +682,11 @@ mod tests {
 
     fn parse(bytes: &[u8]) -> FetchedMsg {
         let (rest, r) = Response::parse(bytes).expect("parses");
-        assert!(rest.is_empty(), "unparsed: {:?}", String::from_utf8_lossy(rest));
+        assert!(
+            rest.is_empty(),
+            "unparsed: {:?}",
+            String::from_utf8_lossy(rest)
+        );
         fetched_from_response(&r).expect("a FETCH")
     }
 
@@ -585,7 +698,10 @@ mod tests {
         assert_eq!(m.uid, Some(302));
         assert_eq!(m.gm_msgid, Some(1278455344230334865));
         assert_eq!(m.gm_thrid, Some(1278455344230334865));
-        assert_eq!(m.gm_labels.as_deref().unwrap(), ["\\Inbox", "\\Sent", "Important", "Muy Importante"]);
+        assert_eq!(
+            m.gm_labels.as_deref().unwrap(),
+            ["\\Inbox", "\\Sent", "Important", "Muy Importante"]
+        );
         assert_eq!(m.flags, vec!["\\Seen"]);
         assert_eq!(m.size, Some(44));
         assert_eq!(m.modseq, Some(12345));
@@ -608,7 +724,10 @@ mod tests {
         raw.extend_from_slice(b"Message-ID: <a@b.example>\r\n\r");
         raw.extend_from_slice(b" BODY[]<0> {5}\r\nhello)\r\n");
         let m = parse(&raw);
-        assert_eq!(m.header.as_deref(), Some(&b"Message-ID: <a@b.example>\r\n\r"[..]));
+        assert_eq!(
+            m.header.as_deref(),
+            Some(&b"Message-ID: <a@b.example>\r\n\r"[..])
+        );
         assert_eq!(m.body.as_deref(), Some(&b"hello"[..]));
     }
 
@@ -624,14 +743,20 @@ mod tests {
 
     #[test]
     fn folders_special_use() {
-        let f = |n: &str, a: &[&str]| Folder { name: n.into(), attrs: a.iter().map(|s| s.to_string()).collect() };
+        let f = |n: &str, a: &[&str]| Folder {
+            name: n.into(),
+            attrs: a.iter().map(|s| s.to_string()).collect(),
+        };
         let list = vec![
             f("INBOX", &[]),
             f("[Gmail]", &["\\noselect", "\\haschildren"]),
             f("[Gmail]/Alle Nachrichten", &["\\all", "\\hasnochildren"]),
             f("[Gmail]/Gesendet", &["\\sent"]),
         ];
-        assert_eq!(all_mail_folder(&list).as_deref(), Some("[Gmail]/Alle Nachrichten"));
+        assert_eq!(
+            all_mail_folder(&list).as_deref(),
+            Some("[Gmail]/Alle Nachrichten")
+        );
         assert_eq!(sent_folder(&list).as_deref(), Some("[Gmail]/Gesendet"));
         let plain = vec![f("INBOX", &[]), f("Sent Items", &[])];
         assert_eq!(sent_folder(&plain).as_deref(), Some("Sent Items"));
@@ -642,14 +767,27 @@ mod tests {
     fn login_errors_are_explained() {
         let e = classify_login_error(Provider::Gmail, AuthKind::AppPassword, "no response: code: None, info: Some(\"[ALERT] Application-specific password required: https://support.google.com/accounts/answer/185833 (Failure)\")");
         assert!(e.to_string().contains("2-Step Verification"), "{e}");
-        let e = classify_login_error(Provider::Gmail, AuthKind::AppPassword, "[AUTHENTICATIONFAILED] Invalid credentials (Failure)");
+        let e = classify_login_error(
+            Provider::Gmail,
+            AuthKind::AppPassword,
+            "[AUTHENTICATIONFAILED] Invalid credentials (Failure)",
+        );
         assert!(e.to_string().contains("app password is wrong"), "{e}");
         let e = classify_login_error(Provider::Gmail, AuthKind::AppPassword, "[ALERT] Your account is not enabled for IMAP use. Please visit your Gmail settings page and enable your account for IMAP access. (Failure)");
         assert!(e.to_string().contains("Workspace"), "{e}");
         let e = classify_login_error(Provider::Gmail, AuthKind::AppPassword, "[ALERT] Please log in via your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)");
         assert!(e.to_string().contains("browser"), "{e}");
-        assert!(classify_login_error(Provider::Gmail, AuthKind::AppPassword, "[THROTTLED] Account exceeded command or bandwidth limits.").is_throttled());
-        let e = classify_login_error(Provider::Imap, AuthKind::Password, "NO [AUTHENTICATIONFAILED] Authentication failed.");
+        assert!(classify_login_error(
+            Provider::Gmail,
+            AuthKind::AppPassword,
+            "[THROTTLED] Account exceeded command or bandwidth limits."
+        )
+        .is_throttled());
+        let e = classify_login_error(
+            Provider::Imap,
+            AuthKind::Password,
+            "NO [AUTHENTICATIONFAILED] Authentication failed.",
+        );
         assert!(e.to_string().contains("wrong user name or password"), "{e}");
     }
 

@@ -40,15 +40,23 @@ fn params<T: serde::de::DeserializeOwned>(v: Value) -> orbit_core::Result<T> {
 #[async_trait]
 impl RpcHandler for ConfigRpc {
     fn methods(&self) -> Vec<String> {
-        ["config.get", "config.edit", "config.conflicts", "config.resolve", "config.history"]
-            .into_iter()
-            .map(String::from)
-            .collect()
+        [
+            "config.get",
+            "config.edit",
+            "config.conflicts",
+            "config.resolve",
+            "config.history",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect()
     }
 
     async fn call(&self, ctx: &RpcCtx, method: &str, p: Value) -> orbit_core::Result<Value> {
         if !ctx.enrolled {
-            return Err(OrbitError::denied("config methods require an enrolled device"));
+            return Err(OrbitError::denied(
+                "config methods require an enrolled device",
+            ));
         }
         match method {
             "config.get" => Ok(serde_json::to_value(&*self.store.snapshot())?),
@@ -61,7 +69,13 @@ impl RpcHandler for ConfigRpc {
             "config.resolve" => {
                 let r: ResolveParams = params(p)?;
                 let message = format!("resolve conflict at {}", r.path.join("."));
-                self.store.edit(ConfigEdit { ops: vec![EditOp::Set { path: r.path, value: r.value }], message })?;
+                self.store.edit(ConfigEdit {
+                    ops: vec![EditOp::Set {
+                        path: r.path,
+                        value: r.value,
+                    }],
+                    message,
+                })?;
                 Ok(json!({}))
             }
             "config.history" => {

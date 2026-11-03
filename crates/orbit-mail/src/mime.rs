@@ -63,10 +63,16 @@ pub struct ParsedMail {
 impl ParsedMail {
     /// Attachments a user would call attachments (named, not inline images).
     pub fn has_attachments(&self) -> bool {
-        self.attachments.iter().any(|a| !(a.inline && a.mime.starts_with("image/")))
+        self.attachments
+            .iter()
+            .any(|a| !(a.inline && a.mime.starts_with("image/")))
     }
     pub fn attachment_names(&self) -> Vec<String> {
-        self.attachments.iter().filter(|a| !a.filename.is_empty()).map(|a| a.filename.clone()).collect()
+        self.attachments
+            .iter()
+            .filter(|a| !a.filename.is_empty())
+            .map(|a| a.filename.clone())
+            .collect()
     }
 }
 
@@ -95,7 +101,11 @@ pub fn header_text(s: &str) -> String {
 }
 
 fn strip_id(s: &str) -> String {
-    s.trim().trim_start_matches('<').trim_end_matches('>').trim().to_string()
+    s.trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .trim()
+        .to_string()
 }
 
 fn id_list(v: &mail_parser::HeaderValue<'_>) -> Vec<String> {
@@ -123,7 +133,10 @@ fn mime_of(p: &MessagePart<'_>) -> String {
 }
 
 fn is_inline(p: &MessagePart<'_>) -> bool {
-    matches!(p.body, PartType::InlineBinary(_)) || p.content_disposition().map(|d| d.is_inline()).unwrap_or(false)
+    matches!(p.body, PartType::InlineBinary(_))
+        || p.content_disposition()
+            .map(|d| d.is_inline())
+            .unwrap_or(false)
 }
 
 fn attachment_info(index: usize, p: &MessagePart<'_>) -> AttachmentInfo {
@@ -132,14 +145,23 @@ fn attachment_info(index: usize, p: &MessagePart<'_>) -> AttachmentInfo {
     if filename.is_empty() {
         if let PartType::Message(m) = &p.body {
             let subj = m.subject().unwrap_or("message").trim();
-            filename = format!("{}.eml", sanitize_filename(if subj.is_empty() { "message" } else { subj }));
+            filename = format!(
+                "{}.eml",
+                sanitize_filename(if subj.is_empty() { "message" } else { subj })
+            );
         }
     }
     let size = match &p.body {
         PartType::Message(_) => p.offset_end.saturating_sub(p.offset_body) as usize,
         _ => p.len(),
     };
-    AttachmentInfo { index, filename, mime, size, inline: is_inline(p) }
+    AttachmentInfo {
+        index,
+        filename,
+        mime,
+        size,
+        inline: is_inline(p),
+    }
 }
 
 /// Text of a text/* or HTML part (HTML converted).
@@ -155,7 +177,13 @@ fn part_text(p: &MessagePart<'_>) -> Option<String> {
 pub fn sanitize_filename(s: &str) -> String {
     let out: String = s
         .chars()
-        .map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let out: String = out.trim().trim_matches('.').chars().take(120).collect();
     if out.is_empty() {
@@ -197,7 +225,9 @@ pub fn truncate_chars(s: &str, max: usize) -> &str {
 
 /// Parse a raw message. Never fails: unparsable input yields empty fields.
 pub fn parse(raw: &[u8]) -> ParsedMail {
-    let Some(m) = MessageParser::default().parse(raw) else { return ParsedMail::default() };
+    let Some(m) = MessageParser::default().parse(raw) else {
+        return ParsedMail::default();
+    };
     let mut text = String::new();
     for i in 0..m.text_body_count() {
         let t = match m.text_part(i as u32).map(|p| &p.body) {
@@ -215,7 +245,11 @@ pub fn parse(raw: &[u8]) -> ParsedMail {
         }
     }
     let text = truncate_chars(text.trim(), MAX_BODY_CHARS).to_string();
-    let attachments = m.attachments().enumerate().map(|(i, p)| attachment_info(i, p)).collect();
+    let attachments = m
+        .attachments()
+        .enumerate()
+        .map(|(i, p)| attachment_info(i, p))
+        .collect();
     ParsedMail {
         message_id: m.message_id().map(strip_id).filter(|s| !s.is_empty()),
         in_reply_to: id_list(m.in_reply_to()),
@@ -224,7 +258,10 @@ pub fn parse(raw: &[u8]) -> ParsedMail {
         from: addrs(m.from()).into_iter().next().unwrap_or_default(),
         to: addrs(m.to()),
         cc: addrs(m.cc()),
-        date_ms: m.date().filter(|d| d.is_valid()).map(|d| d.to_timestamp() * 1000),
+        date_ms: m
+            .date()
+            .filter(|d| d.is_valid())
+            .map(|d| d.to_timestamp() * 1000),
         text,
         attachments,
     }
@@ -237,7 +274,10 @@ pub fn attachment(raw: &[u8], index: usize) -> Option<(AttachmentInfo, Vec<u8>)>
     let info = attachment_info(index, p);
     let bytes = match &p.body {
         // Nested messages are served as .eml.
-        PartType::Message(_) => raw.get(p.offset_body as usize..p.offset_end as usize).unwrap_or_default().to_vec(),
+        PartType::Message(_) => raw
+            .get(p.offset_body as usize..p.offset_end as usize)
+            .unwrap_or_default()
+            .to_vec(),
         _ => p.contents().to_vec(),
     };
     Some((info, bytes))
@@ -248,7 +288,9 @@ static PDF_RUNNING: AtomicUsize = AtomicUsize::new(0);
 /// Extract text from a PDF on a separate thread, giving up after `timeout` (the thread
 /// cannot be killed; at most [`MAX_PDF_THREADS`] may be stuck before PDFs are skipped).
 pub fn pdf_text(bytes: Vec<u8>, timeout: Duration) -> Option<String> {
-    if bytes.len() > MAX_PDF_BYTES || !bytes.starts_with(b"%PDF") && !bytes.windows(4).take(1024).any(|w| w == b"%PDF") {
+    if bytes.len() > MAX_PDF_BYTES
+        || !bytes.starts_with(b"%PDF") && !bytes.windows(4).take(1024).any(|w| w == b"%PDF")
+    {
         return None;
     }
     if PDF_RUNNING.fetch_add(1, Ordering::SeqCst) >= MAX_PDF_THREADS {
@@ -257,11 +299,15 @@ pub fn pdf_text(bytes: Vec<u8>, timeout: Duration) -> Option<String> {
         return None;
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    let spawned = std::thread::Builder::new().name("pdf-extract".into()).spawn(move || {
-        let r = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&bytes).ok()).ok().flatten();
-        PDF_RUNNING.fetch_sub(1, Ordering::SeqCst);
-        let _ = tx.send(r);
-    });
+    let spawned = std::thread::Builder::new()
+        .name("pdf-extract".into())
+        .spawn(move || {
+            let r = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&bytes).ok())
+                .ok()
+                .flatten();
+            PDF_RUNNING.fetch_sub(1, Ordering::SeqCst);
+            let _ = tx.send(r);
+        });
     if spawned.is_err() {
         PDF_RUNNING.fetch_sub(1, Ordering::SeqCst);
         return None;
@@ -277,13 +323,19 @@ pub fn pdf_text(bytes: Vec<u8>, timeout: Duration) -> Option<String> {
 
 /// Normalize extracted text: trim lines, drop empty runs.
 fn preview_lines(t: &str) -> String {
-    t.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+    t.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Text of all attachments worth indexing: PDFs, `text/*` parts and nested messages.
 /// Blocking (PDF extraction); call from `spawn_blocking`.
 pub fn attachment_text(raw: &[u8]) -> String {
-    let Some(m) = MessageParser::default().parse(raw) else { return String::new() };
+    let Some(m) = MessageParser::default().parse(raw) else {
+        return String::new();
+    };
     let mut out = String::new();
     for (i, p) in m.attachments().enumerate() {
         if out.chars().count() >= MAX_ATTACHMENT_TEXT_CHARS {
@@ -295,7 +347,10 @@ pub fn attachment_text(raw: &[u8]) -> String {
             pdf_text(p.contents().to_vec(), PDF_TIMEOUT)
         } else if let PartType::Message(nested) = &p.body {
             nested.body_text(0).map(|t| t.into_owned())
-        } else if info.size <= 2 * 1024 * 1024 && (info.mime.starts_with("text/") || matches!(p.body, PartType::Text(_) | PartType::Html(_))) {
+        } else if info.size <= 2 * 1024 * 1024
+            && (info.mime.starts_with("text/")
+                || matches!(p.body, PartType::Text(_) | PartType::Html(_)))
+        {
             part_text(p)
         } else {
             None
@@ -315,10 +370,18 @@ fn strip_blocks(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len());
     let mut i = 0;
-    while let Some(j) = ["<style", "<script"].iter().filter_map(|t| lower[i..].find(t).map(|j| (j, *t))).min() {
+    while let Some(j) = ["<style", "<script"]
+        .iter()
+        .filter_map(|t| lower[i..].find(t).map(|j| (j, *t)))
+        .min()
+    {
         let (j, tag) = j;
         out.push_str(&html[i..i + j]);
-        let close = if tag == "<style" { "</style>" } else { "</script>" };
+        let close = if tag == "<style" {
+            "</style>"
+        } else {
+            "</script>"
+        };
         match lower[i + j..].find(close) {
             Some(k) => i += j + k + close.len(),
             None => return out,
@@ -337,7 +400,11 @@ pub fn html_to_text(html: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if !in_tag && (lower[i..].starts_with("<script") || lower[i..].starts_with("<style")) {
-            let close = if lower[i..].starts_with("<script") { "</script>" } else { "</style>" };
+            let close = if lower[i..].starts_with("<script") {
+                "</script>"
+            } else {
+                "</style>"
+            };
             match lower[i..].find(close) {
                 Some(j) => i += j + close.len(),
                 None => break,
@@ -356,13 +423,23 @@ pub fn html_to_text(html: &str) -> String {
         }
         i += c.len_utf8();
     }
-    let out = out.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"");
+    let out = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"");
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A tiny but valid PDF with one page of text (tests and fixtures).
 pub fn make_test_pdf(text: &str) -> Vec<u8> {
-    let content = format!("BT /F1 18 Tf 72 720 Td ({}) Tj ET", text.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)"));
+    let content = format!(
+        "BT /F1 18 Tf 72 720 Td ({}) Tj ET",
+        text.replace('\\', "\\\\")
+            .replace('(', "\\(")
+            .replace(')', "\\)")
+    );
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
@@ -377,11 +454,20 @@ pub fn make_test_pdf(text: &str) -> Vec<u8> {
         pdf.extend_from_slice(format!("{} 0 obj\n{}\nendobj\n", i + 1, o).as_bytes());
     }
     let xref = pdf.len();
-    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    pdf.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
     for o in offsets {
         pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
     }
-    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", objects.len() + 1, xref).as_bytes());
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+            objects.len() + 1,
+            xref
+        )
+        .as_bytes(),
+    );
     pdf
 }
 
@@ -390,7 +476,11 @@ mod tests {
     use super::*;
 
     fn fixture(name: &str) -> Vec<u8> {
-        std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+        std::fs::read(format!(
+            "{}/tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
     }
 
     #[test]
@@ -410,14 +500,26 @@ Content-Type: text/plain; charset=ISO-2022-JP\r\n\
         // A <style> inside <body> is not text.
         let html = b"Content-Type: text/html\r\n\r\n<html><body><STYLE>@media screen { .c { x: 1 } }</style><p>Hello</p><script>a()</script> there</body></html>";
         let text = parse(html).text;
-        assert!(text.contains("Hello") && text.contains("there") && !text.contains("@media") && !text.contains("a()"), "{text}");
+        assert!(
+            text.contains("Hello")
+                && text.contains("there")
+                && !text.contains("@media")
+                && !text.contains("a()"),
+            "{text}"
+        );
     }
 
     #[test]
     fn multipart_alternative() {
         let m = parse(&fixture("alternative.eml"));
         assert_eq!(m.subject, "Quarterly report");
-        assert_eq!(m.from, Addr { name: "Alice Example".into(), address: "alice@example.com".into() });
+        assert_eq!(
+            m.from,
+            Addr {
+                name: "Alice Example".into(),
+                address: "alice@example.com".into()
+            }
+        );
         assert_eq!(m.to.len(), 2);
         assert_eq!(m.to[1].address, "carol@example.org");
         assert_eq!(m.cc[0].address, "dave@example.net");
@@ -446,7 +548,11 @@ Content-Type: text/plain; charset=ISO-2022-JP\r\n\
         assert_eq!(m.subject, "Kündigungsfristen für Ihre Wohnung");
         assert_eq!(m.from.name, "Hausverwaltung Müller");
         assert_eq!(m.to[0].name, "Jürgen Weiß");
-        assert!(m.text.contains("Kündigungsfrist beträgt drei Monate"), "{}", m.text);
+        assert!(
+            m.text.contains("Kündigungsfrist beträgt drei Monate"),
+            "{}",
+            m.text
+        );
         assert_eq!(m.attachments.len(), 1);
         assert_eq!(m.attachments[0].filename, "Mietvertrag Änderung.pdf");
     }
@@ -456,13 +562,26 @@ Content-Type: text/plain; charset=ISO-2022-JP\r\n\
         let raw = fixture("attachments.eml");
         let m = parse(&raw);
         let names = m.attachment_names();
-        assert_eq!(names, vec!["invoice-4711.pdf", "notes.txt", "photo.png", "forwarded.eml"], "{:?}", m.attachments);
+        assert_eq!(
+            names,
+            vec![
+                "invoice-4711.pdf",
+                "notes.txt",
+                "photo.png",
+                "forwarded.eml"
+            ],
+            "{:?}",
+            m.attachments
+        );
         assert!(m.has_attachments());
         assert_eq!(m.attachments[0].mime, "application/pdf");
         assert_eq!(m.attachments[2].mime, "image/png");
         let (info, bytes) = attachment(&raw, 1).unwrap();
         assert_eq!(info.filename, "notes.txt");
-        assert_eq!(String::from_utf8(bytes).unwrap().trim(), "Remember the zebra crossing.");
+        assert_eq!(
+            String::from_utf8(bytes).unwrap().trim(),
+            "Remember the zebra crossing."
+        );
         let (_, pdf) = attachment(&raw, 0).unwrap();
         assert!(pdf.starts_with(b"%PDF"));
         let text = attachment_text(&raw);
@@ -484,7 +603,10 @@ Content-Type: text/plain; charset=ISO-2022-JP\r\n\
         assert_eq!(preview("  a \n\n b   c ", 100), "a b c");
         assert_eq!(preview("abcdef", 3), "abc");
         assert_eq!(sanitize_filename("a/b:c?.pdf"), "a_b_c_.pdf");
-        assert_eq!(html_to_text("<style>x{}</style><p>Hi&nbsp;there</p><script>evil()</script>"), "Hi there");
+        assert_eq!(
+            html_to_text("<style>x{}</style><p>Hi&nbsp;there</p><script>evil()</script>"),
+            "Hi there"
+        );
         let garbage = parse(b"\x00\x01\x02");
         assert!(garbage.subject.is_empty());
     }

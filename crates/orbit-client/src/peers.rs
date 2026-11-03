@@ -55,8 +55,15 @@ impl NodePeer {
         }
         match tokio::time::timeout(CALL_CONNECT_TIMEOUT, self.peer.conn()).await {
             Ok(Ok(c)) => Ok(c),
-            Ok(Err(e)) => Err(OrbitError::unavailable(format!("{} is offline: {}", self.name(), e.message))),
-            Err(_) => Err(OrbitError::unavailable(format!("{} is offline", self.name()))),
+            Ok(Err(e)) => Err(OrbitError::unavailable(format!(
+                "{} is offline: {}",
+                self.name(),
+                e.message
+            ))),
+            Err(_) => Err(OrbitError::unavailable(format!(
+                "{} is offline",
+                self.name()
+            ))),
         }
     }
 
@@ -85,7 +92,10 @@ pub(crate) struct PeerSet {
 
 impl PeerSet {
     pub fn new(net: OrbitClient) -> Self {
-        PeerSet { net, peers: Mutex::new(HashMap::new()) }
+        PeerSet {
+            net,
+            peers: Mutex::new(HashMap::new()),
+        }
     }
 
     /// Bring the peer set in line with the config's (non-revoked) nodes.
@@ -94,7 +104,12 @@ impl PeerSet {
         let mut keep = vec![];
         for (id, dev) in cfg.nodes() {
             keep.push(id.clone());
-            let meta = NodeMeta { name: dev.name.clone(), anchor: dev.anchor, os: dev.os.clone(), addrs: dev.addrs.clone() };
+            let meta = NodeMeta {
+                name: dev.name.clone(),
+                anchor: dev.anchor,
+                os: dev.os.clone(),
+                addrs: dev.addrs.clone(),
+            };
             if let Some(p) = peers.get(id) {
                 if p.peer.addrs() != dev.addrs {
                     p.peer.set_addrs(dev.addrs.clone());
@@ -105,14 +120,21 @@ impl PeerSet {
             let np = Arc::new(NodePeer {
                 id: id.clone(),
                 meta: Mutex::new(meta),
-                peer: Peer::new(self.net.clone(), dev.addrs.clone(), Some(DeviceId(id.clone()))),
+                peer: Peer::new(
+                    self.net.clone(),
+                    dev.addrs.clone(),
+                    Some(DeviceId(id.clone())),
+                ),
                 online: AtomicBool::new(false),
                 latency_ms: Mutex::new(None),
                 version: Mutex::new(String::new()),
                 metrics: Mutex::new(None),
                 task: Mutex::new(None),
             });
-            let handle = client.inner.rt.spawn(supervise(Arc::downgrade(&client.inner), np.clone()));
+            let handle = client
+                .inner
+                .rt
+                .spawn(supervise(Arc::downgrade(&client.inner), np.clone()));
             *np.task.lock().unwrap() = Some(handle);
             peers.insert(id.clone(), np);
         }
@@ -144,7 +166,10 @@ impl PeerSet {
     }
 
     pub fn online_conns(&self) -> Vec<(Arc<NodePeer>, NodeConn)> {
-        self.online().into_iter().filter_map(|p| p.peer.current().map(|c| (p, c))).collect()
+        self.online()
+            .into_iter()
+            .filter_map(|p| p.peer.current().map(|c| (p, c)))
+            .collect()
     }
 
     pub fn shutdown(&self) {
@@ -221,7 +246,14 @@ async fn supervise(weak: Weak<Inner>, np: Arc<NodePeer>) {
         *np.version.lock().unwrap() = pong.version.clone();
         np.online.store(true, Ordering::Relaxed);
         let name = np.name();
-        emit(&weak, Event::new("orbit.node.online", name.clone(), json!({ "device_id": np.id, "name": name })));
+        emit(
+            &weak,
+            Event::new(
+                "orbit.node.online",
+                name.clone(),
+                json!({ "device_id": np.id, "name": name }),
+            ),
+        );
 
         // A freshly enrolled client may not be known to this node yet: push our replica
         // (it carries the owner-signed enrollment) right away.
@@ -300,7 +332,14 @@ async fn supervise(weak: Weak<Inner>, np: Arc<NodePeer>) {
         *np.metrics.lock().unwrap() = None;
         np.peer.disconnect();
         let name = np.name();
-        emit(&weak, Event::new("orbit.node.offline", name.clone(), json!({ "device_id": np.id, "name": name })));
+        emit(
+            &weak,
+            Event::new(
+                "orbit.node.offline",
+                name.clone(),
+                json!({ "device_id": np.id, "name": name }),
+            ),
+        );
         if weak.strong_count() == 0 {
             return;
         }

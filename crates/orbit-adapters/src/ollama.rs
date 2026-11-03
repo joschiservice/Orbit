@@ -18,8 +18,8 @@ use crate::lmstudio::strip_think;
 use async_trait::async_trait;
 use base64::Engine;
 use orbit_core::{
-    now_ms, Adapter, AdapterContext, AdapterFactory, ChatRequest, ChatResponse, ErrorCode, Glance, GlanceMetric,
-    IntentCtx, IntentDef, OrbitError, Permission, Result, SearchHit, Tier,
+    now_ms, Adapter, AdapterContext, AdapterFactory, ChatRequest, ChatResponse, ErrorCode, Glance,
+    GlanceMetric, IntentCtx, IntentDef, OrbitError, Permission, Result, SearchHit, Tier,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -35,7 +35,9 @@ const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 pub struct OllamaFactory;
 
 impl AdapterFactory for OllamaFactory {
-    fn kind(&self) -> &str { KIND }
+    fn kind(&self) -> &str {
+        KIND
+    }
     fn build(&self, ctx: AdapterContext) -> anyhow::Result<Arc<dyn Adapter>> {
         Ok(Arc::new(OllamaAdapter::new(ctx)?))
     }
@@ -95,9 +97,20 @@ impl OllamaAdapter {
             &common::settings_str(s, "base_url").unwrap_or_else(|| "http://127.0.0.1:11434".into()),
             "ollama",
         )?;
-        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(15)).build()?;
-        let chat_http = reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).timeout(CHAT_TIMEOUT).build()?;
-        Ok(OllamaAdapter { base, http, chat_http, ctx })
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
+            .build()?;
+        let chat_http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(CHAT_TIMEOUT)
+            .build()?;
+        Ok(OllamaAdapter {
+            base,
+            http,
+            chat_http,
+            ctx,
+        })
     }
 
     fn service_name(&self) -> String {
@@ -110,12 +123,23 @@ impl OllamaAdapter {
         self.ctx.id.clone()
     }
 
-    fn req(&self, client: &reqwest::Client, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        client.request(method, format!("{}{}", self.base, path)).header("Accept", "application/json")
+    fn req(
+        &self,
+        client: &reqwest::Client,
+        method: reqwest::Method,
+        path: &str,
+    ) -> reqwest::RequestBuilder {
+        client
+            .request(method, format!("{}{}", self.base, path))
+            .header("Accept", "application/json")
     }
 
     async fn get_json(&self, path: &str) -> Result<Value> {
-        let resp = self.req(&self.http, reqwest::Method::GET, path).send().await.map_err(|e| map_reqwest("ollama", e))?;
+        let resp = self
+            .req(&self.http, reqwest::Method::GET, path)
+            .send()
+            .await
+            .map_err(|e| map_reqwest("ollama", e))?;
         json_response("ollama", resp).await
     }
 
@@ -135,7 +159,9 @@ impl OllamaAdapter {
 
     async fn version(&self) -> Option<String> {
         let v = self.get_json("/api/version").await.ok()?;
-        v.get("version").and_then(|v| v.as_str()).map(str::to_string)
+        v.get("version")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
     }
 
     fn tier_model(&self, tier: Tier) -> String {
@@ -180,7 +206,9 @@ impl OllamaAdapter {
         let start = Instant::now();
         self.generate_keep_alive(model, json!(-1)).await?;
         tracing::info!(model, "ollama: loaded model");
-        Ok(json!({"model": model, "loaded": true, "via": "http", "load_ms": start.elapsed().as_millis() as u64}))
+        Ok(
+            json!({"model": model, "loaded": true, "via": "http", "load_ms": start.elapsed().as_millis() as u64}),
+        )
     }
 
     pub async fn unload(&self, model: &str) -> Result<Value> {
@@ -215,14 +243,26 @@ impl OllamaAdapter {
                 out.push(b64.to_string());
                 continue;
             }
-            let resp = self.http.get(img).send().await.map_err(|e| map_reqwest("ollama: image fetch", e))?;
+            let resp = self
+                .http
+                .get(img)
+                .send()
+                .await
+                .map_err(|e| map_reqwest("ollama: image fetch", e))?;
             let status = resp.status();
             if !status.is_success() {
-                return Err(OrbitError::invalid(format!("llm.chat: image {img} returned HTTP {status}")));
+                return Err(OrbitError::invalid(format!(
+                    "llm.chat: image {img} returned HTTP {status}"
+                )));
             }
-            let bytes = resp.bytes().await.map_err(|e| map_reqwest("ollama: image fetch", e))?;
+            let bytes = resp
+                .bytes()
+                .await
+                .map_err(|e| map_reqwest("ollama: image fetch", e))?;
             if bytes.len() > MAX_IMAGE_BYTES {
-                return Err(OrbitError::invalid(format!("llm.chat: image {img} is larger than {MAX_IMAGE_BYTES} bytes")));
+                return Err(OrbitError::invalid(format!(
+                    "llm.chat: image {img} is larger than {MAX_IMAGE_BYTES} bytes"
+                )));
             }
             out.push(base64::engine::general_purpose::STANDARD.encode(&bytes));
         }
@@ -231,14 +271,34 @@ impl OllamaAdapter {
 
     /// `llm.embed` through `/api/embed` with the configured embedding model.
     pub async fn embed(&self, req: orbit_core::EmbedRequest) -> Result<orbit_core::EmbedResponse> {
-        let wanted = (self.ctx.config_snapshot)().models.embed_model().to_string();
+        let wanted = (self.ctx.config_snapshot)()
+            .models
+            .embed_model()
+            .to_string();
         let models = self.models().await.map_err(|e| {
-            if e.code == ErrorCode::Unavailable { e } else { OrbitError::unavailable(format!("llm.embed: {}", e.message)) }
+            if e.code == ErrorCode::Unavailable {
+                e
+            } else {
+                OrbitError::unavailable(format!("llm.embed: {}", e.message))
+            }
         })?;
-        let info = common::find_embedding_model(&models, &wanted, |m| m.id.as_str(), |m| m.kind == "embeddings" || m.id.contains("embed"))
-            .cloned()
-            .ok_or_else(|| OrbitError::unavailable(format!("llm.embed: embedding model {wanted} is not pulled in Ollama")))?;
-        let input: Vec<String> = req.texts.iter().map(|t| orbit_core::embed_input(&info.id, &req.kind, t)).collect();
+        let info = common::find_embedding_model(
+            &models,
+            &wanted,
+            |m| m.id.as_str(),
+            |m| m.kind == "embeddings" || m.id.contains("embed"),
+        )
+        .cloned()
+        .ok_or_else(|| {
+            OrbitError::unavailable(format!(
+                "llm.embed: embedding model {wanted} is not pulled in Ollama"
+            ))
+        })?;
+        let input: Vec<String> = req
+            .texts
+            .iter()
+            .map(|t| orbit_core::embed_input(&info.id, &req.kind, t))
+            .collect();
         let (keep_alive, _) = self.tier_params(Tier::Work);
         let mut body = json!({"model": info.id, "input": input});
         if let Some(k) = keep_alive.to_json() {
@@ -253,12 +313,33 @@ impl OllamaAdapter {
         let v = json_response("ollama", resp).await?;
         let vectors: Vec<Vec<f32>> = v["embeddings"]
             .as_array()
-            .map(|a| a.iter().map(|e| e.as_array().map(|x| x.iter().filter_map(|f| f.as_f64()).map(|f| f as f32).collect()).unwrap_or_default()).collect())
+            .map(|a| {
+                a.iter()
+                    .map(|e| {
+                        e.as_array()
+                            .map(|x| {
+                                x.iter()
+                                    .filter_map(|f| f.as_f64())
+                                    .map(|f| f as f32)
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         if vectors.len() != req.texts.len() || vectors.iter().any(|x: &Vec<f32>| x.is_empty()) {
-            return Err(OrbitError::internal(format!("ollama: {} embeddings for {} texts", vectors.len(), req.texts.len())));
+            return Err(OrbitError::internal(format!(
+                "ollama: {} embeddings for {} texts",
+                vectors.len(),
+                req.texts.len()
+            )));
         }
-        Ok(orbit_core::EmbedResponse { dims: vectors[0].len(), model: info.id, vectors })
+        Ok(orbit_core::EmbedResponse {
+            dims: vectors[0].len(),
+            model: info.id,
+            vectors,
+        })
     }
 
     pub async fn chat(&self, req: ChatRequest) -> Result<ChatResponse> {
@@ -266,21 +347,37 @@ impl OllamaAdapter {
         let tier = req.tier.unwrap_or(Tier::Quick);
         let (configured, forced) = common::chat_model(&req, || self.tier_model(tier));
         if configured.trim().is_empty() {
-            return Err(OrbitError::unavailable(format!("llm.chat: no model configured for tier {tier:?}")));
+            return Err(OrbitError::unavailable(format!(
+                "llm.chat: no model configured for tier {tier:?}"
+            )));
         }
         let models = self.models().await.map_err(|e| {
-            if e.code == ErrorCode::Unavailable { e } else { OrbitError::unavailable(format!("llm.chat: {}", e.message)) }
+            if e.code == ErrorCode::Unavailable {
+                e
+            } else {
+                OrbitError::unavailable(format!("llm.chat: {}", e.message))
+            }
         })?;
         let info = match find_model(&models, &configured) {
             Some(m) => m.clone(),
-            None if forced => return Err(OrbitError::invalid(format!("model {configured} is not downloaded in Ollama"))),
+            None if forced => {
+                return Err(OrbitError::invalid(format!(
+                    "model {configured} is not downloaded in Ollama"
+                )))
+            }
             None => {
-                return Err(OrbitError::unavailable(format!("llm.chat: model {configured} ({tier:?} tier) is not downloaded in Ollama")))
+                return Err(OrbitError::unavailable(format!(
+                    "llm.chat: model {configured} ({tier:?} tier) is not downloaded in Ollama"
+                )))
             }
         };
         // A forced model other than the quick tier's is kept like the work tier.
         let param_tier = match forced {
-            true if find_model(&models, &self.tier_model(Tier::Quick)).is_some_and(|q| q.id == info.id) => Tier::Quick,
+            true if find_model(&models, &self.tier_model(Tier::Quick))
+                .is_some_and(|q| q.id == info.id) =>
+            {
+                Tier::Quick
+            }
             true => Tier::Work,
             false => tier,
         };
@@ -294,19 +391,33 @@ impl OllamaAdapter {
             .send()
             .await
             .map_err(|e| map_reqwest("ollama", e))?;
-        let v = json_response("ollama", resp).await.map_err(|e| match e.code {
-            ErrorCode::NotFound => OrbitError::unavailable(e.message),
-            _ => e,
-        })?;
+        let v = json_response("ollama", resp)
+            .await
+            .map_err(|e| match e.code {
+                ErrorCode::NotFound => OrbitError::unavailable(e.message),
+                _ => e,
+            })?;
         let duration_ms = start.elapsed().as_millis() as u64;
-        let msg = v.get("message").ok_or_else(|| OrbitError::internal("ollama: response has no message"))?;
+        let msg = v
+            .get("message")
+            .ok_or_else(|| OrbitError::internal("ollama: response has no message"))?;
         // `message.thinking` (separate reasoning) is deliberately ignored.
-        let content = msg.get("content").and_then(|c| c.as_str()).unwrap_or_default();
+        let content = msg
+            .get("content")
+            .and_then(|c| c.as_str())
+            .unwrap_or_default();
         let out = ChatResponse {
             content: strip_think(content),
-            model: v.get("model").and_then(|m| m.as_str()).unwrap_or(&info.id).to_string(),
+            model: v
+                .get("model")
+                .and_then(|m| m.as_str())
+                .unwrap_or(&info.id)
+                .to_string(),
             tier: Some(tier),
-            prompt_tokens: v.get("prompt_eval_count").and_then(|t| t.as_u64()).unwrap_or(0) as u32,
+            prompt_tokens: v
+                .get("prompt_eval_count")
+                .and_then(|t| t.as_u64())
+                .unwrap_or(0) as u32,
             completion_tokens: v.get("eval_count").and_then(|t| t.as_u64()).unwrap_or(0) as u32,
             duration_ms,
         };
@@ -320,7 +431,11 @@ impl OllamaAdapter {
     async fn status(&self) -> Value {
         match self.models().await {
             Ok(models) => {
-                let loaded: Vec<&str> = models.iter().filter(|m| m.loaded).map(|m| m.id.as_str()).collect();
+                let loaded: Vec<&str> = models
+                    .iter()
+                    .filter(|m| m.loaded)
+                    .map(|m| m.id.as_str())
+                    .collect();
                 let tiers = self.tier_status(Some(&models));
                 let mut v = json!({"reachable": true, "loaded": loaded, "tiers": tiers});
                 if let Some(ver) = self.version().await {
@@ -518,12 +633,26 @@ impl OllamaAdapter {
 /// Best-effort model type from name and families.
 fn model_kind(name: &str, families: &[String]) -> &'static str {
     let name = name.to_ascii_lowercase();
-    let fam = |needle: &str| families.iter().any(|f| f.to_ascii_lowercase().contains(needle));
+    let fam = |needle: &str| {
+        families
+            .iter()
+            .any(|f| f.to_ascii_lowercase().contains(needle))
+    };
     if name.contains("embed") || fam("bert") || fam("embed") {
         "embeddings"
     } else if fam("clip")
         || fam("mllama")
-        || ["llava", "vision", "-vl", "vl:", "minicpm-v", "moondream", "bakllava"].iter().any(|k| name.contains(k))
+        || [
+            "llava",
+            "vision",
+            "-vl",
+            "vl:",
+            "minicpm-v",
+            "moondream",
+            "bakllava",
+        ]
+        .iter()
+        .any(|k| name.contains(k))
     {
         "vlm"
     } else {
@@ -533,11 +662,25 @@ fn model_kind(name: &str, families: &[String]) -> &'static str {
 
 /// Normalize `/api/tags` (+ `/api/ps` for load state) into [`ModelInfo`]s.
 pub fn parse_models(tags: &Value, ps: &Value) -> Vec<ModelInfo> {
-    let name_of = |m: &Value| m.get("name").or_else(|| m.get("model")).and_then(|n| n.as_str()).map(str::to_string);
+    let name_of = |m: &Value| {
+        m.get("name")
+            .or_else(|| m.get("model"))
+            .and_then(|n| n.as_str())
+            .map(str::to_string)
+    };
     let loaded: Vec<(String, Option<u64>)> = ps
         .get("models")
         .and_then(|m| m.as_array())
-        .map(|a| a.iter().filter_map(|m| Some((name_of(m)?, m.get("context_length").and_then(|c| c.as_u64())))).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| {
+                    Some((
+                        name_of(m)?,
+                        m.get("context_length").and_then(|c| c.as_u64()),
+                    ))
+                })
+                .collect()
+        })
         .unwrap_or_default();
     tags.get("models")
         .and_then(|d| d.as_array())
@@ -546,11 +689,20 @@ pub fn parse_models(tags: &Value, ps: &Value) -> Vec<ModelInfo> {
                 .filter_map(|m| {
                     let id = name_of(m)?;
                     let d = m.get("details").cloned().unwrap_or(Value::Null);
-                    let ds = |k: &str| d.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+                    let ds = |k: &str| {
+                        d.get(k)
+                            .and_then(|x| x.as_str())
+                            .unwrap_or_default()
+                            .to_string()
+                    };
                     let mut families: Vec<String> = d
                         .get("families")
                         .and_then(|f| f.as_array())
-                        .map(|f| f.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                        .map(|f| {
+                            f.iter()
+                                .filter_map(|x| x.as_str().map(str::to_string))
+                                .collect()
+                        })
                         .unwrap_or_default();
                     families.push(ds("family"));
                     let key = normalize_name(&id);
@@ -562,7 +714,11 @@ pub fn parse_models(tags: &Value, ps: &Value) -> Vec<ModelInfo> {
                         parameter_size: ds("parameter_size"),
                         quantization: ds("quantization_level"),
                         size_bytes: m.get("size").and_then(|s| s.as_u64()).unwrap_or(0),
-                        state: if is_loaded { "loaded".into() } else { "not-loaded".into() },
+                        state: if is_loaded {
+                            "loaded".into()
+                        } else {
+                            "not-loaded".into()
+                        },
                         loaded: is_loaded,
                         context_length: ps_entry.and_then(|(_, c)| *c),
                         id,
@@ -578,7 +734,11 @@ pub fn parse_models(tags: &Value, ps: &Value) -> Vec<ModelInfo> {
 pub fn normalize_name(name: &str) -> String {
     let n = name.trim().to_ascii_lowercase();
     let last = n.rsplit('/').next().unwrap_or(&n);
-    if last.contains(':') { n } else { format!("{n}:latest") }
+    if last.contains(':') {
+        n
+    } else {
+        format!("{n}:latest")
+    }
 }
 
 /// Match a configured model name against Ollama names: exact first, then
@@ -608,12 +768,17 @@ fn validate_chat(req: &ChatRequest) -> Result<()> {
     }
     for m in &req.messages {
         if !matches!(m.role.as_str(), "system" | "user" | "assistant") {
-            return Err(OrbitError::invalid(format!("llm.chat: invalid role {:?}", m.role)));
+            return Err(OrbitError::invalid(format!(
+                "llm.chat: invalid role {:?}",
+                m.role
+            )));
         }
     }
     if let Some(t) = req.temperature {
         if !(0.0..=2.0).contains(&t) {
-            return Err(OrbitError::invalid("llm.chat: temperature must be within 0..2"));
+            return Err(OrbitError::invalid(
+                "llm.chat: temperature must be within 0..2",
+            ));
         }
     }
     if req.max_tokens == Some(0) {
@@ -621,16 +786,22 @@ fn validate_chat(req: &ChatRequest) -> Result<()> {
     }
     if let Some(s) = &req.json_schema {
         if !s.is_object() {
-            return Err(OrbitError::invalid("llm.chat: json_schema must be an object"));
+            return Err(OrbitError::invalid(
+                "llm.chat: json_schema must be an object",
+            ));
         }
     }
     for i in &req.images {
         if i.starts_with("data:") {
             if !i.starts_with("data:image/") || data_url_base64(i).is_none() {
-                return Err(OrbitError::invalid("llm.chat: image data URLs must be data:image/...;base64,..."));
+                return Err(OrbitError::invalid(
+                    "llm.chat: image data URLs must be data:image/...;base64,...",
+                ));
             }
         } else if !(i.starts_with("http://") || i.starts_with("https://")) {
-            return Err(OrbitError::invalid("llm.chat: images must be data:image/... or http(s) URLs"));
+            return Err(OrbitError::invalid(
+                "llm.chat: images must be data:image/... or http(s) URLs",
+            ));
         }
     }
     if !req.images.is_empty() && !req.messages.iter().any(|m| m.role == "user") {
@@ -641,7 +812,13 @@ fn validate_chat(req: &ChatRequest) -> Result<()> {
 
 /// Build the native `/api/chat` request body. `images` are raw base64 (no data-URL
 /// prefix) and go on the last user message.
-pub fn build_chat_body(req: &ChatRequest, model: &str, keep_alive: KeepAlive, num_ctx: u32, images: &[String]) -> Result<Value> {
+pub fn build_chat_body(
+    req: &ChatRequest,
+    model: &str,
+    keep_alive: KeepAlive,
+    num_ctx: u32,
+    images: &[String],
+) -> Result<Value> {
     validate_chat(req)?;
     let last_user = req.messages.iter().rposition(|m| m.role == "user");
     let messages: Vec<Value> = req
@@ -689,16 +866,24 @@ fn model_input(intent: &str, input: Value) -> Result<String> {
     let i: ModelIn = parse_input(intent, input)?;
     let m = i.model.trim().to_string();
     if m.is_empty() {
-        return Err(OrbitError::invalid(format!("{intent}: model must not be empty")));
+        return Err(OrbitError::invalid(format!(
+            "{intent}: model must not be empty"
+        )));
     }
     Ok(m)
 }
 
 #[async_trait]
 impl Adapter for OllamaAdapter {
-    fn id(&self) -> &str { &self.ctx.id }
-    fn kind(&self) -> &str { KIND }
-    fn intents(&self) -> Vec<IntentDef> { self.defs() }
+    fn id(&self) -> &str {
+        &self.ctx.id
+    }
+    fn kind(&self) -> &str {
+        KIND
+    }
+    fn intents(&self) -> Vec<IntentDef> {
+        self.defs()
+    }
 
     async fn invoke(&self, _ctx: &IntentCtx, intent: &str, input: Value) -> Result<Value> {
         match intent {
@@ -717,15 +902,17 @@ impl Adapter for OllamaAdapter {
             }
             "llm.chat" => {
                 let input = if input.is_null() { json!({}) } else { input };
-                let req: ChatRequest =
-                    serde_json::from_value(input).map_err(|e| OrbitError::invalid(format!("llm.chat: invalid input: {e}")))?;
+                let req: ChatRequest = serde_json::from_value(input)
+                    .map_err(|e| OrbitError::invalid(format!("llm.chat: invalid input: {e}")))?;
                 Ok(serde_json::to_value(self.chat(req).await?)?)
             }
             "llm.status" => {
                 let models = self.models().await.ok();
                 Ok(self.tier_status(models.as_deref()))
             }
-            "llm.embed" => Ok(serde_json::to_value(self.embed(common::embed_request(input)?).await?)?),
+            "llm.embed" => Ok(serde_json::to_value(
+                self.embed(common::embed_request(input)?).await?,
+            )?),
             "llm.models" => {
                 let models: Vec<orbit_core::LlmModel> = self
                     .models()
@@ -742,7 +929,9 @@ impl Adapter for OllamaAdapter {
                     .collect();
                 Ok(json!({"models": models}))
             }
-            _ => Err(OrbitError::not_found(format!("ollama: unknown intent {intent}"))),
+            _ => Err(OrbitError::not_found(format!(
+                "ollama: unknown intent {intent}"
+            ))),
         }
     }
 
@@ -767,10 +956,24 @@ impl Adapter for OllamaAdapter {
                 g.summary = if loaded.is_empty() {
                     format!("no models loaded · {} downloaded", models.len())
                 } else {
-                    format!("{} loaded: {}", loaded.len(), loaded.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", "))
+                    format!(
+                        "{} loaded: {}",
+                        loaded.len(),
+                        loaded
+                            .iter()
+                            .map(|m| m.id.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
                 };
-                g.metrics.push(GlanceMetric { label: "Loaded".into(), value: loaded.len().to_string() });
-                g.metrics.push(GlanceMetric { label: "Downloaded".into(), value: models.len().to_string() });
+                g.metrics.push(GlanceMetric {
+                    label: "Loaded".into(),
+                    value: loaded.len().to_string(),
+                });
+                g.metrics.push(GlanceMetric {
+                    label: "Downloaded".into(),
+                    value: models.len().to_string(),
+                });
                 for t in ["quick", "work"] {
                     let st = &tiers[t];
                     let state = if !st["available"].as_bool().unwrap_or(false) {
@@ -820,9 +1023,21 @@ impl Adapter for OllamaAdapter {
                     service: self.service_name(),
                     node: self.ctx.node_name.clone(),
                     url: String::new(),
-                    score: if id_l == q || normalize_name(&id_l) == normalize_name(&q) { 1.0 } else { 0.6 },
-                    open_intent: if m.loaded { "ollama.status".into() } else { "ollama.load_model".into() },
-                    open_input: if m.loaded { json!({}) } else { json!({"model": m.id}) },
+                    score: if id_l == q || normalize_name(&id_l) == normalize_name(&q) {
+                        1.0
+                    } else {
+                        0.6
+                    },
+                    open_intent: if m.loaded {
+                        "ollama.status".into()
+                    } else {
+                        "ollama.load_model".into()
+                    },
+                    open_input: if m.loaded {
+                        json!({})
+                    } else {
+                        json!({"model": m.id})
+                    },
                 }
             })
             .collect())

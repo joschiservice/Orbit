@@ -31,7 +31,11 @@ uniffi::setup_scaffolding!();
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum OrbitFfiError {
     #[error("{code}: {message}")]
-    Failed { code: String, message: String, data_json: String },
+    Failed {
+        code: String,
+        message: String,
+        data_json: String,
+    },
 }
 
 impl From<OrbitError> for OrbitFfiError {
@@ -39,7 +43,11 @@ impl From<OrbitError> for OrbitFfiError {
         OrbitFfiError::Failed {
             code: e.code.as_str().to_string(),
             message: e.message,
-            data_json: if e.data.is_null() { String::new() } else { e.data.to_string() },
+            data_json: if e.data.is_null() {
+                String::new()
+            } else {
+                e.data.to_string()
+            },
         }
     }
 }
@@ -77,7 +85,8 @@ impl OrbitClient {
     #[uniffi::constructor]
     pub fn new(data_dir: String) -> Result<Arc<Self>, OrbitFfiError> {
         let _guard = runtime().enter();
-        let client = Client::open(&data_dir).map_err(|e| internal(format!("open {data_dir}: {e:#}")))?;
+        let client =
+            Client::open(&data_dir).map_err(|e| internal(format!("open {data_dir}: {e:#}")))?;
         Ok(Arc::new(OrbitClient { client }))
     }
 
@@ -112,7 +121,10 @@ impl OrbitClient {
     /// Subscribe with event-name globs; returns the subscription id.
     pub fn subscribe(&self, patterns: Vec<String>, listener: Box<dyn EventListener>) -> u64 {
         let listener: Arc<dyn EventListener> = Arc::from(listener);
-        self.client.subscribe(patterns, Arc::new(move |json: String| listener.on_event(json)))
+        self.client.subscribe(
+            patterns,
+            Arc::new(move |json: String| listener.on_event(json)),
+        )
     }
 
     pub fn unsubscribe(&self, id: u64) {
@@ -136,20 +148,32 @@ mod tests {
         let c = OrbitClient::new(dir.path().display().to_string()).unwrap();
         assert!(!c.is_enrolled());
         assert_eq!(c.device_id().len(), 43);
-        let err = runtime().block_on(c.call("nodes.list".into(), "{}".into())).unwrap_err();
+        let err = runtime()
+            .block_on(c.call("nodes.list".into(), "{}".into()))
+            .unwrap_err();
         let OrbitFfiError::Failed { code, .. } = err;
         assert_eq!(code, "unauthenticated");
         // Same identity on reopen.
         let id = c.device_id();
         drop(c);
-        assert_eq!(OrbitClient::new(dir.path().display().to_string()).unwrap().device_id(), id);
+        assert_eq!(
+            OrbitClient::new(dir.path().display().to_string())
+                .unwrap()
+                .device_id(),
+            id
+        );
     }
 
     #[test]
     fn error_carries_data() {
         let e: OrbitFfiError = OrbitError::approval_required("apr-1", "needs approval").into();
-        let OrbitFfiError::Failed { code, data_json, .. } = e;
+        let OrbitFfiError::Failed {
+            code, data_json, ..
+        } = e;
         assert_eq!(code, "approval_required");
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&data_json).unwrap()["approval_id"], "apr-1");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&data_json).unwrap()["approval_id"],
+            "apr-1"
+        );
     }
 }

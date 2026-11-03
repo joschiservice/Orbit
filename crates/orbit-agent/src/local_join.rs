@@ -59,9 +59,11 @@ pub(crate) async fn run(core: Arc<Core>, listen: SocketAddr) {
                 let used = core
                     .store
                     .with(move |c| {
-                        Ok(c.query_row("SELECT used_ms FROM agent_enroll_tokens WHERE secret_hash=?1", [h], |r| {
-                            r.get::<_, i64>(0)
-                        })
+                        Ok(c.query_row(
+                            "SELECT used_ms FROM agent_enroll_tokens WHERE secret_hash=?1",
+                            [h],
+                            |r| r.get::<_, i64>(0),
+                        )
                         .unwrap_or(1))
                     })
                     .await
@@ -70,13 +72,25 @@ pub(crate) async fn run(core: Arc<Core>, listen: SocketAddr) {
             }
         };
         if stale {
-            match core.issue_token("Mac app", DeviceKind::Client, TTL_SECS, Some(addr.clone())).await {
+            match core
+                .issue_token("Mac app", DeviceKind::Client, TTL_SECS, Some(addr.clone()))
+                .await
+            {
                 Ok(t) => {
                     let owner_key = t.owner_key.clone();
-                    let body = LocalJoin { token: &t.encode(), expires_ms: t.expires_ms, node: &core.node_name, owner_key: &owner_key };
-                    match write_private(&file, &serde_json::to_vec_pretty(&body).unwrap_or_default()) {
+                    let body = LocalJoin {
+                        token: &t.encode(),
+                        expires_ms: t.expires_ms,
+                        node: &core.node_name,
+                        owner_key: &owner_key,
+                    };
+                    match write_private(
+                        &file,
+                        &serde_json::to_vec_pretty(&body).unwrap_or_default(),
+                    ) {
                         Ok(()) => {
-                            if let Some((old, _)) = current.replace((t.secret_hash(), t.expires_ms)) {
+                            if let Some((old, _)) = current.replace((t.secret_hash(), t.expires_ms))
+                            {
                                 // Drop the replaced token if nobody used it.
                                 let _ = core
                                     .store
@@ -87,7 +101,9 @@ pub(crate) async fn run(core: Arc<Core>, listen: SocketAddr) {
                                     .await;
                             }
                         }
-                        Err(e) => tracing::warn!(error = %e, file = %file.display(), "could not write local join token"),
+                        Err(e) => {
+                            tracing::warn!(error = %e, file = %file.display(), "could not write local join token")
+                        }
                     }
                 }
                 Err(e) => tracing::warn!(error = %e, "could not issue local join token"),
@@ -129,7 +145,10 @@ mod tests {
     fn dial_addr_prefers_loopback() {
         assert_eq!(dial_addr("0.0.0.0:7443".parse().unwrap()), "127.0.0.1:7443");
         assert_eq!(dial_addr("[::]:7443".parse().unwrap()), "127.0.0.1:7443");
-        assert_eq!(dial_addr("100.64.0.2:7443".parse().unwrap()), "100.64.0.2:7443");
+        assert_eq!(
+            dial_addr("100.64.0.2:7443".parse().unwrap()),
+            "100.64.0.2:7443"
+        );
     }
 
     #[test]
@@ -140,7 +159,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
     }
 }

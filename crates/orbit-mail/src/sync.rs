@@ -22,7 +22,10 @@ use crate::db::{FolderRow, MessageRow};
 use crate::imap::{self, FetchedMsg, ImapError, ServerInfo, Session};
 use crate::mime;
 use crate::query::{self, Node};
-use crate::service::{label_display, AccountHandle, Hit, Service, EVENT_ACCOUNT_ERROR, EVENT_MAIL_RECEIVED, EVENT_SYNC_PROGRESS};
+use crate::service::{
+    label_display, AccountHandle, Hit, Service, EVENT_ACCOUNT_ERROR, EVENT_MAIL_RECEIVED,
+    EVENT_SYNC_PROGRESS,
+};
 use serde_json::json;
 use sha2::Digest;
 use std::collections::{HashMap, HashSet};
@@ -65,7 +68,11 @@ pub fn uid_set(uids: &[u32]) -> String {
             i += 1;
             end = v[i];
         }
-        out.push(if start == end { start.to_string() } else { format!("{start}:{end}") });
+        out.push(if start == end {
+            start.to_string()
+        } else {
+            format!("{start}:{end}")
+        });
         i += 1;
     }
     out.join(",")
@@ -76,7 +83,9 @@ fn today() -> String {
 }
 
 fn imap_date(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms).map(|d| d.format("%d-%b-%Y").to_string()).unwrap_or_default()
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|d| d.format("%d-%b-%Y").to_string())
+        .unwrap_or_default()
 }
 
 /// A message that only exists on the server (light-mode server search hit).
@@ -91,7 +100,13 @@ pub struct ServerRef {
 impl ServerRef {
     /// `<account>.s<uidvalidity>.<uid>.<hex folder>`
     pub fn id(&self) -> String {
-        format!("{}.s{}.{}.{}", self.account, self.uidvalidity, self.uid, hex::encode(self.folder.as_bytes()))
+        format!(
+            "{}.s{}.{}.{}",
+            self.account,
+            self.uidvalidity,
+            self.uid,
+            hex::encode(self.folder.as_bytes())
+        )
     }
     pub fn parse(id: &str) -> Option<ServerRef> {
         let p: Vec<&str> = id.split('.').collect();
@@ -166,7 +181,11 @@ pub async fn run(svc: Arc<Service>, h: Arc<AccountHandle>) {
             _ = h.wake.notified(), if !e.is_throttled() => {}
             _ = tokio::time::sleep(wait) => {}
         }
-        backoff = (backoff * 2).min(Duration::from_secs(if e.is_throttled() { 1800 } else { 300 }));
+        backoff = (backoff * 2).min(Duration::from_secs(if e.is_throttled() {
+            1800
+        } else {
+            300
+        }));
     }
 }
 
@@ -175,7 +194,10 @@ fn set_error(svc: &Service, h: &AccountHandle, err: &str) {
         s.state = "error".into();
         s.last_error = Some(err.to_string());
     });
-    svc.emit(EVENT_ACCOUNT_ERROR, json!({"account": h.spec.id, "error": err}));
+    svc.emit(
+        EVENT_ACCOUNT_ERROR,
+        json!({"account": h.spec.id, "error": err}),
+    );
 }
 
 /// Folders to sync and their labels.
@@ -191,7 +213,11 @@ async fn plan_folders(sess: &mut Session, h: &AccountHandle) -> Result<FolderPla
         let all = imap::all_mail_folder(&list).ok_or_else(|| {
             ImapError::Protocol("Gmail's All Mail folder (\\All) was not found; check that it is shown in IMAP (Gmail settings → Labels → Show in IMAP)".into())
         })?;
-        return Ok(FolderPlan { folders: vec![all], labels: HashMap::new(), idle_folder: "INBOX".into() });
+        return Ok(FolderPlan {
+            folders: vec![all],
+            labels: HashMap::new(),
+            idle_folder: "INBOX".into(),
+        });
     }
     let sent = imap::sent_folder(&list);
     let folders: Vec<String> = match &h.spec.folders {
@@ -215,7 +241,11 @@ async fn plan_folders(sess: &mut Session, h: &AccountHandle) -> Result<FolderPla
         };
         labels.insert(f.clone(), l);
     }
-    Ok(FolderPlan { folders, labels, idle_folder: "INBOX".into() })
+    Ok(FolderPlan {
+        folders,
+        labels,
+        idle_folder: "INBOX".into(),
+    })
 }
 
 /// State of one connected session.
@@ -241,7 +271,11 @@ async fn session(svc: &Arc<Service>, h: &Arc<AccountHandle>) -> Result<(), ImapE
     let _ = svc.db.delete_folders_except(&h.spec.id, &plan.folders);
     h.update(|s| {
         s.folders = plan.folders.clone();
-        s.realtime = if info.idle() { "idle".into() } else { "poll".into() };
+        s.realtime = if info.idle() {
+            "idle".into()
+        } else {
+            "poll".into()
+        };
         s.last_error = None;
     });
     tracing::info!(account = %h.spec.id, folders = ?plan.folders, idle = info.idle(), condstore, gmail = info.gmail(), "connected");
@@ -301,17 +335,30 @@ async fn session(svc: &Arc<Service>, h: &Arc<AccountHandle>) -> Result<(), ImapE
         let now = orbit_core::now_ms();
         let _ = svc.db.set_last_sync(&h.spec.id, now);
         let paused_until = paused.then(|| {
-            let tomorrow = chrono::Utc::now().date_naive().succ_opt().unwrap_or_default();
-            tomorrow.and_hms_opt(0, 0, 0).map(|t| t.and_utc().timestamp_millis()).unwrap_or(now)
+            let tomorrow = chrono::Utc::now()
+                .date_naive()
+                .succ_opt()
+                .unwrap_or_default();
+            tomorrow
+                .and_hms_opt(0, 0, 0)
+                .map(|t| t.and_utc().timestamp_millis())
+                .unwrap_or(now)
         });
         // Searchable before the status says so.
-        svc.commit().await.map_err(|e| ImapError::Protocol(format!("index commit: {e}")))?;
+        svc.commit()
+            .await
+            .map_err(|e| ImapError::Protocol(format!("index commit: {e}")))?;
         h.update(|s| {
-            s.state = if paused { "backfilling".into() } else { "idle".into() };
+            s.state = if paused {
+                "backfilling".into()
+            } else {
+                "idle".into()
+            };
             s.last_sync_ms = Some(now);
             s.paused_until_ms = paused_until;
             if paused {
-                s.last_error = Some("daily download limit reached; the backfill resumes at 00:00 UTC".into());
+                s.last_error =
+                    Some("daily download limit reached; the backfill resumes at 00:00 UTC".into());
             } else {
                 s.last_error = None;
             }
@@ -319,7 +366,11 @@ async fn session(svc: &Arc<Service>, h: &Arc<AccountHandle>) -> Result<(), ImapE
         st.progress(true);
 
         // Wait for changes.
-        let wait = if paused { Duration::from_secs(600).min(POLL_INTERVAL * 5) } else { IDLE_REISSUE };
+        let wait = if paused {
+            Duration::from_secs(600).min(POLL_INTERVAL * 5)
+        } else {
+            IDLE_REISSUE
+        };
         if st.info.idle() {
             let folder = st.plan.idle_folder.clone();
             st.select(&mut sess, &folder).await?;
@@ -343,7 +394,11 @@ struct Wake {
 }
 
 /// IDLE until the server reports something, `wait` elapses, or the account is woken.
-async fn idle(sess: Session, h: &AccountHandle, wait: Duration) -> Result<(Session, Wake), ImapError> {
+async fn idle(
+    sess: Session,
+    h: &AccountHandle,
+    wait: Duration,
+) -> Result<(Session, Wake), ImapError> {
     use async_imap::extensions::idle::IdleResponse;
     use async_imap::imap_proto::Response;
     let mut handle = sess.idle();
@@ -400,7 +455,11 @@ impl Sess<'_> {
         }
     }
 
-    async fn select(&mut self, sess: &mut Session, folder: &str) -> Result<imap::FolderState, ImapError> {
+    async fn select(
+        &mut self,
+        sess: &mut Session,
+        folder: &str,
+    ) -> Result<imap::FolderState, ImapError> {
         let st = imap::examine(sess, folder).await?;
         self.selected = Some(folder.to_string());
         Ok(st)
@@ -411,12 +470,19 @@ impl Sess<'_> {
     }
 
     fn budget_exhausted(&self) -> bool {
-        self.svc.db.bandwidth(self.account(), &today()).unwrap_or(0) >= self.h.spec.max_download_bytes_per_day()
+        self.svc.db.bandwidth(self.account(), &today()).unwrap_or(0)
+            >= self.h.spec.max_download_bytes_per_day()
     }
 
     fn backfill_pending(&self) -> Result<bool, ImapError> {
         let folders = self.svc.db.folders(self.account()).map_err(db_err)?;
-        Ok(self.plan.folders.iter().any(|f| folders.iter().find(|r| &r.name == f).map(|r| !r.backfill_done).unwrap_or(true)))
+        Ok(self.plan.folders.iter().any(|f| {
+            folders
+                .iter()
+                .find(|r| &r.name == f)
+                .map(|r| !r.backfill_done)
+                .unwrap_or(true)
+        }))
     }
 
     fn progress(&mut self, force: bool) {
@@ -445,7 +511,10 @@ impl Sess<'_> {
             if let Some(o) = &old {
                 tracing::warn!(account = %acct, folder, old = o.uidvalidity, new = st.uidvalidity, "UIDVALIDITY changed: resyncing the folder");
             }
-            let resync_from = old.as_ref().map(|o| o.uidvalidity).or(old.as_ref().and_then(|o| o.resync_from));
+            let resync_from = old
+                .as_ref()
+                .map(|o| o.uidvalidity)
+                .or(old.as_ref().and_then(|o| o.resync_from));
             let row = FolderRow {
                 account: acct.clone(),
                 name: folder.to_string(),
@@ -469,10 +538,16 @@ impl Sess<'_> {
         };
         // New messages since the last sync.
         if st.uidnext == 0 || st.uidnext > row.uidnext {
-            let uids: Vec<u32> = imap::uid_search(sess, &format!("UID {}:*", row.uidnext)).await?.into_iter().filter(|u| *u >= row.uidnext).collect();
+            let uids: Vec<u32> = imap::uid_search(sess, &format!("UID {}:*", row.uidnext))
+                .await?
+                .into_iter()
+                .filter(|u| *u >= row.uidnext)
+                .collect();
             if !uids.is_empty() {
                 let max = *uids.iter().max().unwrap_or(&0);
-                let stored = self.fetch_and_store(sess, folder, &row, &uids, true).await?;
+                let stored = self
+                    .fetch_and_store(sess, folder, &row, &uids, true)
+                    .await?;
                 row.uidnext = row.uidnext.max(max + 1);
                 if stored > 0 {
                     tracing::info!(account = %acct, folder, stored, "new mail");
@@ -493,19 +568,45 @@ impl Sess<'_> {
         Ok(())
     }
 
-    async fn sync_flags(&mut self, sess: &mut Session, folder: &str, row: &FolderRow, since: u64) -> Result<(), ImapError> {
-        let items = if self.gmail() { "(UID FLAGS X-GM-LABELS)" } else { "(UID FLAGS)" };
-        let changed = imap::uid_fetch(sess, "1:*", &format!("{items} (CHANGEDSINCE {since})")).await?;
+    async fn sync_flags(
+        &mut self,
+        sess: &mut Session,
+        folder: &str,
+        row: &FolderRow,
+        since: u64,
+    ) -> Result<(), ImapError> {
+        let items = if self.gmail() {
+            "(UID FLAGS X-GM-LABELS)"
+        } else {
+            "(UID FLAGS)"
+        };
+        let changed =
+            imap::uid_fetch(sess, "1:*", &format!("{items} (CHANGEDSINCE {since})")).await?;
         let mut n = 0;
         for m in changed {
             let Some(uid) = m.uid else { continue };
-            let Some(id) = self.svc.db.location(self.account(), folder, row.uidvalidity, uid).map_err(db_err)? else { continue };
-            let Some(msg) = self.svc.db.message(&id).map_err(db_err)? else { continue };
+            let Some(id) = self
+                .svc
+                .db
+                .location(self.account(), folder, row.uidvalidity, uid)
+                .map_err(db_err)?
+            else {
+                continue;
+            };
+            let Some(msg) = self.svc.db.message(&id).map_err(db_err)? else {
+                continue;
+            };
             let labels = match &m.gm_labels {
                 Some(l) => gmail_labels(l),
                 None => msg.labels.clone(),
             };
-            if self.svc.db.set_labels_flags(&id, &labels, &m.flags).map_err(db_err)? && labels != msg.labels {
+            if self
+                .svc
+                .db
+                .set_labels_flags(&id, &labels, &m.flags)
+                .map_err(db_err)?
+                && labels != msg.labels
+            {
                 let mut updated = msg.clone();
                 updated.labels = labels;
                 let svc = self.svc.clone();
@@ -520,9 +621,15 @@ impl Sess<'_> {
     }
 
     /// One newest-first backfill batch for a folder. Returns whether work was done.
-    async fn backfill_batch(&mut self, sess: &mut Session, folder: &str) -> Result<bool, ImapError> {
+    async fn backfill_batch(
+        &mut self,
+        sess: &mut Session,
+        folder: &str,
+    ) -> Result<bool, ImapError> {
         let acct = self.account().to_string();
-        let Some(mut row) = self.svc.db.folder(&acct, folder).map_err(db_err)? else { return Ok(false) };
+        let Some(mut row) = self.svc.db.folder(&acct, folder).map_err(db_err)? else {
+            return Ok(false);
+        };
         if row.backfill_done {
             return Ok(false);
         }
@@ -537,10 +644,19 @@ impl Sess<'_> {
             if self.h.spec.mode == Mode::Light {
                 criteria.push_str(&format!(" SINCE {}", imap_date(self.light_cutoff())));
             }
-            let mut uids = if row.backfill_cursor == 0 { vec![] } else { imap::uid_search(sess, &criteria).await? };
+            let mut uids = if row.backfill_cursor == 0 {
+                vec![]
+            } else {
+                imap::uid_search(sess, &criteria).await?
+            };
             uids.retain(|u| *u <= row.backfill_cursor);
             uids.sort_unstable();
-            row.total = uids.len() as u64 + self.svc.db.count_folder_locations(&acct, folder, row.uidvalidity).unwrap_or(0);
+            row.total = uids.len() as u64
+                + self
+                    .svc
+                    .db
+                    .count_folder_locations(&acct, folder, row.uidvalidity)
+                    .unwrap_or(0);
             self.candidates.insert(folder.to_string(), uids);
         }
         let cands = self.candidates.get_mut(folder).expect("inserted");
@@ -554,9 +670,15 @@ impl Sess<'_> {
         let take = cands.len().min(BATCH);
         let batch: Vec<u32> = cands.split_off(cands.len() - take);
         let lowest = *batch.iter().min().unwrap_or(&1);
-        self.fetch_and_store(sess, folder, &row, &batch, false).await?;
+        self.fetch_and_store(sess, folder, &row, &batch, false)
+            .await?;
         row.backfill_cursor = lowest.saturating_sub(1);
-        if self.candidates.get(folder).map(|c| c.is_empty()).unwrap_or(true) {
+        if self
+            .candidates
+            .get(folder)
+            .map(|c| c.is_empty())
+            .unwrap_or(true)
+        {
             row.backfill_done = true;
             row.backfill_cursor = 0;
         }
@@ -569,9 +691,17 @@ impl Sess<'_> {
 
     /// After a resync (UIDVALIDITY change) completes: drop the old locations; messages
     /// that were not found again were deleted on the server.
-    async fn finish_folder_backfill(&mut self, folder: &str, uidvalidity: u32) -> Result<(), ImapError> {
+    async fn finish_folder_backfill(
+        &mut self,
+        folder: &str,
+        uidvalidity: u32,
+    ) -> Result<(), ImapError> {
         let acct = self.account().to_string();
-        let affected = self.svc.db.drop_stale_locations(&acct, folder, uidvalidity).map_err(db_err)?;
+        let affected = self
+            .svc
+            .db
+            .drop_stale_locations(&acct, folder, uidvalidity)
+            .map_err(db_err)?;
         for id in affected {
             if self.svc.db.location_count(&id).map_err(db_err)? == 0 {
                 self.gone(&id).await?;
@@ -604,8 +734,14 @@ impl Sess<'_> {
     /// Compare the server's UIDs with the known locations of a folder.
     async fn expunge_check(&mut self, sess: &mut Session, folder: &str) -> Result<(), ImapError> {
         let acct = self.account().to_string();
-        let Some(mut row) = self.svc.db.folder(&acct, folder).map_err(db_err)? else { return Ok(()) };
-        let known = self.svc.db.folder_locations(&acct, folder, row.uidvalidity).map_err(db_err)?;
+        let Some(mut row) = self.svc.db.folder(&acct, folder).map_err(db_err)? else {
+            return Ok(());
+        };
+        let known = self
+            .svc
+            .db
+            .folder_locations(&acct, folder, row.uidvalidity)
+            .map_err(db_err)?;
         if known.is_empty() {
             return Ok(());
         }
@@ -619,7 +755,10 @@ impl Sess<'_> {
             if server.contains(&uid) {
                 continue;
             }
-            self.svc.db.remove_location(&acct, folder, row.uidvalidity, uid).map_err(db_err)?;
+            self.svc
+                .db
+                .remove_location(&acct, folder, row.uidvalidity, uid)
+                .map_err(db_err)?;
             removed += 1;
             if self.svc.db.location_count(&id).map_err(db_err)? == 0 {
                 self.gone(&id).await?;
@@ -645,16 +784,34 @@ impl Sess<'_> {
 
     /// Fetch and store messages by UID: first ids and sizes (to skip known messages),
     /// then bodies in size-bounded chunks. Returns the number of new messages stored.
-    async fn fetch_and_store(&mut self, sess: &mut Session, folder: &str, row: &FolderRow, uids: &[u32], incremental: bool) -> Result<usize, ImapError> {
+    async fn fetch_and_store(
+        &mut self,
+        sess: &mut Session,
+        folder: &str,
+        row: &FolderRow,
+        uids: &[u32],
+        incremental: bool,
+    ) -> Result<usize, ImapError> {
         let acct = self.account().to_string();
         let mut todo: Vec<(u32, u32)> = vec![];
         let gm = if self.gmail() { " X-GM-MSGID" } else { "" };
-        let head = imap::uid_fetch(sess, &uid_set(uids), &format!("(UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]{gm})")).await?;
+        let head = imap::uid_fetch(
+            sess,
+            &uid_set(uids),
+            &format!("(UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]{gm})"),
+        )
+        .await?;
         let mut head_bytes = 0u64;
         for m in head {
             let Some(uid) = m.uid else { continue };
             head_bytes += m.header.as_ref().map(|h| h.len() as u64).unwrap_or(0) + 64;
-            if self.svc.db.location(&acct, folder, row.uidvalidity, uid).map_err(db_err)?.is_some() {
+            if self
+                .svc
+                .db
+                .location(&acct, folder, row.uidvalidity, uid)
+                .map_err(db_err)?
+                .is_some()
+            {
                 continue;
             }
             // Already stored (other folder, or before a UIDVALIDITY change)?
@@ -662,9 +819,17 @@ impl Sess<'_> {
                 let id = gmail_id(&acct, g);
                 self.svc.db.exists(&id).map_err(db_err)?.then_some(id)
             } else {
-                let msgid = m.header.as_deref().map(|h| mime::parse(h).message_id).unwrap_or_default();
+                let msgid = m
+                    .header
+                    .as_deref()
+                    .map(|h| mime::parse(h).message_id)
+                    .unwrap_or_default();
                 match msgid {
-                    Some(mid) => self.svc.db.find_by_message_id(&acct, &mid).map_err(db_err)?,
+                    Some(mid) => self
+                        .svc
+                        .db
+                        .find_by_message_id(&acct, &mid)
+                        .map_err(db_err)?,
                     None => None,
                 }
             };
@@ -677,7 +842,11 @@ impl Sess<'_> {
         let _ = self.svc.db.add_bandwidth(&acct, &today(), head_bytes);
         // Light mode downloads only the start of large messages (`BODY.PEEK[]<0.N>`);
         // small ones are fetched whole (cheaper, and some servers mangle partial fetches).
-        let partial = self.h.spec.mode == Mode::Light && !self.h.no_partial_fetch.load(std::sync::atomic::Ordering::Relaxed);
+        let partial = self.h.spec.mode == Mode::Light
+            && !self
+                .h
+                .no_partial_fetch
+                .load(std::sync::atomic::Ordering::Relaxed);
         let mut whole: Vec<(u32, u32)> = vec![];
         let mut large: Vec<(u32, u32)> = vec![];
         for t in todo {
@@ -688,8 +857,14 @@ impl Sess<'_> {
             }
         }
         let mut stored = 0;
-        for (group, body_item) in [(whole, "BODY.PEEK[]".to_string()), (large, format!("BODY.PEEK[]<0.{LIGHT_PARTIAL_BYTES}>"))] {
-            let items = format!("(UID FLAGS INTERNALDATE RFC822.SIZE {body_item}{})", self.gm_items());
+        for (group, body_item) in [
+            (whole, "BODY.PEEK[]".to_string()),
+            (large, format!("BODY.PEEK[]<0.{LIGHT_PARTIAL_BYTES}>")),
+        ] {
+            let items = format!(
+                "(UID FLAGS INTERNALDATE RFC822.SIZE {body_item}{})",
+                self.gm_items()
+            );
             let is_partial = body_item.contains('<');
             let mut group = group;
             group.sort_by_key(|a| std::cmp::Reverse(a.0)); // newest first
@@ -705,12 +880,17 @@ impl Sess<'_> {
                         Err(e) if is_partial && e.to_string().contains("parsing") => {
                             // The connection is unusable now; reconnect and fetch whole messages.
                             tracing::warn!(account = %acct, "server sent an unparsable partial FETCH; falling back to whole messages");
-                            self.h.no_partial_fetch.store(true, std::sync::atomic::Ordering::Relaxed);
+                            self.h
+                                .no_partial_fetch
+                                .store(true, std::sync::atomic::Ordering::Relaxed);
                             return Err(e);
                         }
                         Err(e) => return Err(e),
                     };
-                    let bytes: u64 = fetched.iter().map(|m| m.body.as_ref().map(|b| b.len() as u64).unwrap_or(0)).sum();
+                    let bytes: u64 = fetched
+                        .iter()
+                        .map(|m| m.body.as_ref().map(|b| b.len() as u64).unwrap_or(0))
+                        .sum();
                     let _ = self.svc.db.add_bandwidth(&acct, &today(), bytes);
                     let mut fetched = fetched;
                     fetched.sort_by_key(|a| std::cmp::Reverse(a.uid));
@@ -731,20 +911,42 @@ impl Sess<'_> {
         }
         if incremental && stored > 0 {
             // New mail: make it searchable before announcing it.
-            self.svc.commit().await.map_err(|e| ImapError::Protocol(format!("index commit: {e}")))?;
+            self.svc
+                .commit()
+                .await
+                .map_err(|e| ImapError::Protocol(format!("index commit: {e}")))?;
             self.flush_events();
         }
         Ok(stored)
     }
 
-    async fn add_location(&mut self, folder: &str, uidvalidity: u32, uid: u32, id: &str) -> Result<(), ImapError> {
+    async fn add_location(
+        &mut self,
+        folder: &str,
+        uidvalidity: u32,
+        uid: u32,
+        id: &str,
+    ) -> Result<(), ImapError> {
         let acct = self.account().to_string();
-        self.svc.db.add_location(&acct, folder, uidvalidity, uid, id).map_err(db_err)?;
-        if self.svc.db.message(id).map_err(db_err)?.map(|m| m.deleted_on_server).unwrap_or(false) {
+        self.svc
+            .db
+            .add_location(&acct, folder, uidvalidity, uid, id)
+            .map_err(db_err)?;
+        if self
+            .svc
+            .db
+            .message(id)
+            .map_err(db_err)?
+            .map(|m| m.deleted_on_server)
+            .unwrap_or(false)
+        {
             self.svc.db.set_deleted(id, false).map_err(db_err)?;
         }
         if !self.gmail() {
-            if let (Some(mut m), Some(l)) = (self.svc.db.message(id).map_err(db_err)?, self.plan.labels.get(folder)) {
+            if let (Some(mut m), Some(l)) = (
+                self.svc.db.message(id).map_err(db_err)?,
+                self.plan.labels.get(folder),
+            ) {
                 if !m.labels.contains(l) {
                     m.labels.push(l.clone());
                     m.deleted_on_server = false;
@@ -758,16 +960,32 @@ impl Sess<'_> {
     }
 
     /// Store one fetched message. Returns true if it was new.
-    async fn store(&mut self, folder: &str, row: &FolderRow, m: FetchedMsg, incremental: bool) -> Result<bool, ImapError> {
+    async fn store(
+        &mut self,
+        folder: &str,
+        row: &FolderRow,
+        m: FetchedMsg,
+        incremental: bool,
+    ) -> Result<bool, ImapError> {
         let acct = self.account().to_string();
-        let (Some(uid), Some(raw)) = (m.uid, m.body.clone()) else { return Ok(false) };
+        let (Some(uid), Some(raw)) = (m.uid, m.body.clone()) else {
+            return Ok(false);
+        };
         let light = self.h.spec.mode == Mode::Light;
         let raw = Arc::new(raw);
         let r2 = raw.clone();
-        let parsed = tokio::task::spawn_blocking(move || mime::parse(&r2)).await.map_err(|e| ImapError::Protocol(e.to_string()))?;
+        let parsed = tokio::task::spawn_blocking(move || mime::parse(&r2))
+            .await
+            .map_err(|e| ImapError::Protocol(e.to_string()))?;
         let id = match m.gm_msgid.filter(|_| self.gmail()) {
             Some(g) => gmail_id(&acct, g),
-            None => generic_id(&acct, parsed.message_id.as_deref(), folder, row.uidvalidity, uid),
+            None => generic_id(
+                &acct,
+                parsed.message_id.as_deref(),
+                folder,
+                row.uidvalidity,
+                uid,
+            ),
         };
         if self.svc.db.exists(&id).map_err(db_err)? {
             self.add_location(folder, row.uidvalidity, uid, &id).await?;
@@ -775,8 +993,11 @@ impl Sess<'_> {
         }
         if !self.gmail() {
             if let Some(mid) = &parsed.message_id {
-                if let Some(existing) = self.svc.db.find_by_message_id(&acct, mid).map_err(db_err)? {
-                    self.add_location(folder, row.uidvalidity, uid, &existing).await?;
+                if let Some(existing) =
+                    self.svc.db.find_by_message_id(&acct, mid).map_err(db_err)?
+                {
+                    self.add_location(folder, row.uidvalidity, uid, &existing)
+                        .await?;
                     return Ok(false);
                 }
             }
@@ -786,10 +1007,21 @@ impl Sess<'_> {
             None => {
                 let mut refs = parsed.references.clone();
                 refs.extend(parsed.in_reply_to.clone());
-                match self.svc.db.thread_of_message_ids(&acct, &refs).map_err(db_err)? {
+                match self
+                    .svc
+                    .db
+                    .thread_of_message_ids(&acct, &refs)
+                    .map_err(db_err)?
+                {
                     Some(t) => t,
                     None => {
-                        let root = parsed.references.first().or(parsed.in_reply_to.first()).or(parsed.message_id.as_ref()).cloned().unwrap_or_else(|| id.clone());
+                        let root = parsed
+                            .references
+                            .first()
+                            .or(parsed.in_reply_to.first())
+                            .or(parsed.message_id.as_ref())
+                            .cloned()
+                            .unwrap_or_else(|| id.clone());
                         format!("{acct}.t{}", short_hash(&root))
                     }
                 }
@@ -799,8 +1031,16 @@ impl Sess<'_> {
             Some(l) if self.gmail() => gmail_labels(l),
             _ => self.plan.labels.get(folder).cloned().into_iter().collect(),
         };
-        let date_ms = parsed.date_ms.or(m.internal_date_ms).unwrap_or_else(orbit_core::now_ms);
-        let lang = crate::index::detect_lang(&format!("{}\n{}", parsed.subject, mime::truncate_chars(&parsed.text, 3000))).map(String::from);
+        let date_ms = parsed
+            .date_ms
+            .or(m.internal_date_ms)
+            .unwrap_or_else(orbit_core::now_ms);
+        let lang = crate::index::detect_lang(&format!(
+            "{}\n{}",
+            parsed.subject,
+            mime::truncate_chars(&parsed.text, 3000)
+        ))
+        .map(String::from);
         let (blob, attachment_text) = if light {
             (None, String::new())
         } else {
@@ -809,14 +1049,22 @@ impl Sess<'_> {
             let has_att = parsed.has_attachments();
             tokio::task::spawn_blocking(move || {
                 let sha = svc.blobs.put(&r3).map(|(s, _)| s);
-                let att = if has_att { mime::attachment_text(&r3) } else { String::new() };
+                let att = if has_att {
+                    mime::attachment_text(&r3)
+                } else {
+                    String::new()
+                };
                 (sha, att)
             })
             .await
             .map(|(sha, att)| (sha.ok(), att))
             .map_err(|e| ImapError::Protocol(e.to_string()))?
         };
-        let snippet_len = if light { crate::service::LIGHT_SNIPPET_CHARS } else { crate::service::FULL_SNIPPET_CHARS };
+        let snippet_len = if light {
+            crate::service::LIGHT_SNIPPET_CHARS
+        } else {
+            crate::service::FULL_SNIPPET_CHARS
+        };
         let msg = MessageRow {
             id: id.clone(),
             account: acct.clone(),
@@ -841,14 +1089,25 @@ impl Sess<'_> {
         };
         self.svc.db.put_message(&msg).map_err(db_err)?;
         self.svc.semantic_wake();
-        self.svc.db.add_location(&acct, folder, row.uidvalidity, uid, &id).map_err(db_err)?;
-        let body = if light { msg.snippet.clone() } else { parsed.text.clone() };
+        self.svc
+            .db
+            .add_location(&acct, folder, row.uidvalidity, uid, &id)
+            .map_err(db_err)?;
+        let body = if light {
+            msg.snippet.clone()
+        } else {
+            parsed.text.clone()
+        };
         let doc = self.svc.index_doc(&msg, &body, &attachment_text);
-        self.svc.index.upsert(&doc).map_err(|e| ImapError::Protocol(format!("index: {e}")))?;
+        self.svc
+            .index
+            .upsert(&doc)
+            .map_err(|e| ImapError::Protocol(format!("index: {e}")))?;
 
         // Genuinely new mail (not history): announce it.
         let is_new = incremental && uid >= row.baseline_uid;
-        let fresh = m.internal_date_ms.unwrap_or(date_ms) >= orbit_core::now_ms() - EVENT_MAX_AGE_MS;
+        let fresh =
+            m.internal_date_ms.unwrap_or(date_ms) >= orbit_core::now_ms() - EVENT_MAX_AGE_MS;
         let own = msg.from.address.eq_ignore_ascii_case(&self.h.spec.email);
         let sent_or_draft = msg.labels.iter().any(|l| {
             let l = l.trim_start_matches('\\').to_ascii_lowercase();
@@ -883,7 +1142,13 @@ fn gmail_id(account: &str, msgid: u64) -> String {
     format!("{account}.{msgid:016x}")
 }
 
-fn generic_id(account: &str, message_id: Option<&str>, folder: &str, uidvalidity: u32, uid: u32) -> String {
+fn generic_id(
+    account: &str,
+    message_id: Option<&str>,
+    folder: &str,
+    uidvalidity: u32,
+    uid: u32,
+) -> String {
     let key = match message_id {
         Some(m) => format!("mid:{m}"),
         None => format!("loc:{folder}:{uidvalidity}:{uid}"),
@@ -893,7 +1158,11 @@ fn generic_id(account: &str, message_id: Option<&str>, folder: &str, uidvalidity
 
 /// Gmail labels as stored (system labels without the backslash).
 fn gmail_labels(l: &[String]) -> Vec<String> {
-    let mut v: Vec<String> = l.iter().map(|x| x.trim().trim_start_matches('\\').to_string()).filter(|x| !x.is_empty()).collect();
+    let mut v: Vec<String> = l
+        .iter()
+        .map(|x| x.trim().trim_start_matches('\\').to_string())
+        .filter(|x| !x.is_empty())
+        .collect();
     v.sort();
     v.dedup();
     v
@@ -915,7 +1184,10 @@ async fn prune_light(svc: &Arc<Service>, h: &AccountHandle) {
 
 /// Delete an account's messages older than `cutoff_ms` from the database and index.
 pub fn prune_older_than(svc: &Service, account: &str, cutoff_ms: i64) -> usize {
-    let ids = svc.db.ids_older_than(account, cutoff_ms).unwrap_or_default();
+    let ids = svc
+        .db
+        .ids_older_than(account, cutoff_ms)
+        .unwrap_or_default();
     for id in &ids {
         let _ = svc.db.delete_message(id);
         svc.index.delete(id);
@@ -926,21 +1198,38 @@ pub fn prune_older_than(svc: &Service, account: &str, cutoff_ms: i64) -> usize {
 // ---------------------------------------------------------------- on demand
 
 /// Fetch one raw message from the server (light mode, server-search hits).
-pub async fn fetch_raw(h: &AccountHandle, folder: &str, uidvalidity: u32, uid: u32) -> Result<Vec<u8>, ImapError> {
+pub async fn fetch_raw(
+    h: &AccountHandle,
+    folder: &str,
+    uidvalidity: u32,
+    uid: u32,
+) -> Result<Vec<u8>, ImapError> {
     let mut sess = h.open_session().await?;
     let st = imap::examine(&mut sess, folder).await?;
     if st.uidvalidity != uidvalidity {
         let _ = sess.logout().await;
-        return Err(ImapError::Protocol(format!("{folder} changed on the server (UIDVALIDITY); search again")));
+        return Err(ImapError::Protocol(format!(
+            "{folder} changed on the server (UIDVALIDITY); search again"
+        )));
     }
     let msgs = imap::uid_fetch(&mut sess, &uid.to_string(), "(UID BODY.PEEK[])").await?;
     let _ = imap::timed("LOGOUT", Duration::from_secs(10), sess.logout()).await;
-    msgs.into_iter().find(|m| m.uid == Some(uid)).and_then(|m| m.body).ok_or_else(|| ImapError::Protocol(format!("message {uid} is no longer in {folder}")))
+    msgs.into_iter()
+        .find(|m| m.uid == Some(uid))
+        .and_then(|m| m.body)
+        .ok_or_else(|| ImapError::Protocol(format!("message {uid} is no longer in {folder}")))
 }
 
 /// Light-mode fallback: search the server for mail older than `cutoff_ms`. Gmail uses
 /// `X-GM-RAW` with the user's query; generic IMAP uses SEARCH criteria built from it.
-pub async fn server_search(svc: &Arc<Service>, h: &Arc<AccountHandle>, node: &Node, raw_q: &str, cutoff_ms: i64, limit: usize) -> Result<Vec<Hit>, ImapError> {
+pub async fn server_search(
+    svc: &Arc<Service>,
+    h: &Arc<AccountHandle>,
+    node: &Node,
+    raw_q: &str,
+    cutoff_ms: i64,
+    limit: usize,
+) -> Result<Vec<Hit>, ImapError> {
     let mut sess = h.open_session().await?;
     let info = imap::server_info(&mut sess).await?;
     let lp = info.literal_plus();
@@ -949,7 +1238,9 @@ pub async fn server_search(svc: &Arc<Service>, h: &Arc<AccountHandle>, node: &No
     let mut hits = vec![];
     for folder in &plan.folders {
         let criteria = if gmail {
-            let cutoff = chrono::DateTime::from_timestamp_millis(cutoff_ms).map(|d| d.format("%Y/%m/%d").to_string()).unwrap_or_default();
+            let cutoff = chrono::DateTime::from_timestamp_millis(cutoff_ms)
+                .map(|d| d.format("%Y/%m/%d").to_string())
+                .unwrap_or_default();
             let q = format!("{} before:{cutoff}", query::to_gmail_raw(raw_q));
             let arg = imap::search_string(&q, lp);
             if q.is_ascii() {
@@ -970,19 +1261,44 @@ pub async fn server_search(svc: &Arc<Service>, h: &Arc<AccountHandle>, node: &No
         if uids.is_empty() {
             continue;
         }
-        let gm = if gmail { " X-GM-MSGID X-GM-THRID X-GM-LABELS" } else { "" };
-        let fetched = imap::uid_fetch(&mut sess, &uid_set(&uids), &format!("(UID INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER]{gm})")).await?;
+        let gm = if gmail {
+            " X-GM-MSGID X-GM-THRID X-GM-LABELS"
+        } else {
+            ""
+        };
+        let fetched = imap::uid_fetch(
+            &mut sess,
+            &uid_set(&uids),
+            &format!("(UID INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER]{gm})"),
+        )
+        .await?;
         for m in fetched {
             let Some(uid) = m.uid else { continue };
-            if svc.db.location(&h.spec.id, folder, st.uidvalidity, uid).ok().flatten().is_some() {
+            if svc
+                .db
+                .location(&h.spec.id, folder, st.uidvalidity, uid)
+                .ok()
+                .flatten()
+                .is_some()
+            {
                 continue; // kept locally: already in the local results
             }
-            let p = mime::parse(m.header.as_deref().or(m.body.as_deref()).unwrap_or_default());
+            let p = mime::parse(
+                m.header
+                    .as_deref()
+                    .or(m.body.as_deref())
+                    .unwrap_or_default(),
+            );
             let labels = match &m.gm_labels {
                 Some(l) => gmail_labels(l),
                 None => plan.labels.get(folder).cloned().into_iter().collect(),
             };
-            let r = ServerRef { account: h.spec.id.clone(), folder: folder.clone(), uidvalidity: st.uidvalidity, uid };
+            let r = ServerRef {
+                account: h.spec.id.clone(),
+                folder: folder.clone(),
+                uidvalidity: st.uidvalidity,
+                uid,
+            };
             hits.push(Hit {
                 id: r.id(),
                 account: h.spec.id.clone(),
@@ -994,7 +1310,10 @@ pub async fn server_search(svc: &Arc<Service>, h: &Arc<AccountHandle>, node: &No
                 snippet: String::new(),
                 labels: labels.iter().map(|l| label_display(l)).collect(),
                 has_attachments: false,
-                thread_id: m.gm_thrid.map(|t| format!("{}.t{t:016x}", h.spec.id)).unwrap_or_default(),
+                thread_id: m
+                    .gm_thrid
+                    .map(|t| format!("{}.t{t:016x}", h.spec.id))
+                    .unwrap_or_default(),
                 source: "server".into(),
                 score: 0.0,
             });
@@ -1019,7 +1338,12 @@ mod tests {
 
     #[test]
     fn server_refs() {
-        let r = ServerRef { account: "me".into(), folder: "[Gmail]/Alle Nachrichten".into(), uidvalidity: 7, uid: 42 };
+        let r = ServerRef {
+            account: "me".into(),
+            folder: "[Gmail]/Alle Nachrichten".into(),
+            uidvalidity: 7,
+            uid: 42,
+        };
         assert_eq!(ServerRef::parse(&r.id()), Some(r));
         assert_eq!(ServerRef::parse("me.0123456789abcdef"), None);
     }
@@ -1030,8 +1354,14 @@ mod tests {
         let a = generic_id("x", Some("a@b"), "INBOX", 1, 2);
         let b = generic_id("x", Some("a@b"), "Sent", 9, 9);
         assert_eq!(a, b, "same Message-ID, same id");
-        assert_ne!(generic_id("x", None, "INBOX", 1, 2), generic_id("x", None, "INBOX", 1, 3));
-        assert_eq!(gmail_labels(&["\\Inbox".into(), "Work".into(), "\\Inbox".into()]), vec!["Inbox", "Work"]);
+        assert_ne!(
+            generic_id("x", None, "INBOX", 1, 2),
+            generic_id("x", None, "INBOX", 1, 3)
+        );
+        assert_eq!(
+            gmail_labels(&["\\Inbox".into(), "Work".into(), "\\Inbox".into()]),
+            vec!["Inbox", "Work"]
+        );
     }
 
     #[tokio::test]
@@ -1050,7 +1380,9 @@ mod tests {
                 ..Default::default()
             };
             svc.db.put_message(&m).unwrap();
-            svc.db.add_location("acc", "INBOX", 1, if age_days > 100 { 1 } else { 2 }, id).unwrap();
+            svc.db
+                .add_location("acc", "INBOX", 1, if age_days > 100 { 1 } else { 2 }, id)
+                .unwrap();
             svc.index.upsert(&svc.index_doc(&m, "zebra", "")).unwrap();
         }
         svc.index.commit().unwrap();

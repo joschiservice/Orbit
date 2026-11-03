@@ -451,7 +451,10 @@ async fn phase2_full_stack() {
         log_a.recent()
     );
     // Ambient mode RPCs are anchor-only: B forwards them to A.
-    let history = b.rpc("notifications.list", json!({"limit": 20})).await.unwrap();
+    let history = b
+        .rpc("notifications.list", json!({"limit": 20}))
+        .await
+        .unwrap();
     assert!(
         history
             .as_array()

@@ -7,9 +7,18 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 fn config(quick: &str, quick_resident: bool, work: &str, idle: u64) -> OrbitConfig {
     OrbitConfig {
         models: ModelsConfig {
-            quick: TierConfig { model: quick.into(), resident: quick_resident, context: 8192 },
-            work: TierConfig { model: work.into(), resident: false, context: 32768 },
-            work_idle_unload_secs: idle, embed: String::new(),
+            quick: TierConfig {
+                model: quick.into(),
+                resident: quick_resident,
+                context: 8192,
+            },
+            work: TierConfig {
+                model: work.into(),
+                resident: false,
+                context: 32768,
+            },
+            work_idle_unload_secs: idle,
+            embed: String::new(),
         },
         ..Default::default()
     }
@@ -55,12 +64,23 @@ fn chat_reply(content: &str) -> Value {
 }
 
 async fn mount_models(server: &MockServer, loaded: &[&str]) {
-    Mock::given(method("GET")).and(path("/api/tags")).respond_with(ResponseTemplate::new(200).set_body_json(tags())).mount(server).await;
-    Mock::given(method("GET")).and(path("/api/ps")).respond_with(ResponseTemplate::new(200).set_body_json(ps(loaded))).mount(server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/tags"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(tags()))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/ps"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ps(loaded)))
+        .mount(server)
+        .await;
 }
 
 fn chat_bodies(reqs: &[Request]) -> Vec<Value> {
-    reqs.iter().filter(|r| r.url.path() == "/api/chat").map(|r| serde_json::from_slice(&r.body).unwrap()).collect()
+    reqs.iter()
+        .filter(|r| r.url.path() == "/api/chat")
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect()
 }
 
 #[test]
@@ -82,7 +102,9 @@ fn parse_tags_and_ps() {
     assert_eq!(m[2].kind, "embeddings");
     assert_eq!(m[3].kind, "vlm");
     // `/api/ps` missing or empty: nothing loaded. Garbage: empty list.
-    assert!(parse_models(&tags(), &Value::Null).iter().all(|m| !m.loaded));
+    assert!(parse_models(&tags(), &Value::Null)
+        .iter()
+        .all(|m| !m.loaded));
     assert!(parse_models(&json!({}), &Value::Null).is_empty());
     // ps entry without explicit tag still matches.
     let m = parse_models(&tags(), &json!({"models": [{"name": "gemma3"}]}));
@@ -94,11 +116,20 @@ fn find_model_normalization() {
     let m = parse_models(&tags(), &Value::Null);
     assert_eq!(find_model(&m, "qwen3:8b").unwrap().id, "qwen3:8b");
     assert_eq!(find_model(&m, "gemma3").unwrap().id, "gemma3:latest");
-    assert_eq!(find_model(&m, " GEMMA3:Latest ").unwrap().id, "gemma3:latest");
+    assert_eq!(
+        find_model(&m, " GEMMA3:Latest ").unwrap().id,
+        "gemma3:latest"
+    );
     assert_eq!(find_model(&m, "QWEN3:8B").unwrap().id, "qwen3:8b");
-    assert!(find_model(&m, "qwen3").is_none(), "qwen3 means qwen3:latest, which is not downloaded");
+    assert!(
+        find_model(&m, "qwen3").is_none(),
+        "qwen3 means qwen3:latest, which is not downloaded"
+    );
     assert!(find_model(&m, "").is_none());
-    assert_eq!(normalize_name("registry.local:5000/ns/model"), "registry.local:5000/ns/model:latest");
+    assert_eq!(
+        normalize_name("registry.local:5000/ns/model"),
+        "registry.local:5000/ns/model:latest"
+    );
     assert_eq!(normalize_name("hf.co/Org/Model:Q4"), "hf.co/org/model:q4");
 }
 
@@ -106,7 +137,12 @@ fn find_model_normalization() {
 fn chat_body_shape() {
     let req = ChatRequest {
         tier: Some(Tier::Work),
-        messages: vec![ChatMessage::system("sys"), ChatMessage::user("first"), ChatMessage::assistant("ok"), ChatMessage::user("look")],
+        messages: vec![
+            ChatMessage::system("sys"),
+            ChatMessage::user("first"),
+            ChatMessage::assistant("ok"),
+            ChatMessage::user("look"),
+        ],
         temperature: Some(0.2),
         max_tokens: Some(256),
         json_schema: Some(json!({"type": "object", "properties": {"price": {"type": "number"}}})),
@@ -114,18 +150,34 @@ fn chat_body_shape() {
         stream_id: None,
         model: None,
     };
-    let b = build_chat_body(&req, "qwen3:8b", KeepAlive::Secs(600), 32768, &["AAAA".into()]).unwrap();
+    let b = build_chat_body(
+        &req,
+        "qwen3:8b",
+        KeepAlive::Secs(600),
+        32768,
+        &["AAAA".into()],
+    )
+    .unwrap();
     assert_eq!(b["model"], "qwen3:8b");
     assert_eq!(b["stream"], false);
     assert_eq!(b["keep_alive"], "600s");
     assert_eq!(b["options"]["num_ctx"], 32768);
     assert_eq!(b["options"]["num_predict"], 256);
     assert!((b["options"]["temperature"].as_f64().unwrap() - 0.2).abs() < 1e-6);
-    assert_eq!(b["messages"][1], json!({"role": "user", "content": "first"}));
-    assert_eq!(b["messages"][3], json!({"role": "user", "content": "look", "images": ["AAAA"]}));
+    assert_eq!(
+        b["messages"][1],
+        json!({"role": "user", "content": "first"})
+    );
+    assert_eq!(
+        b["messages"][3],
+        json!({"role": "user", "content": "look", "images": ["AAAA"]})
+    );
     assert_eq!(b["format"]["properties"]["price"]["type"], "number");
 
-    let plain = ChatRequest { messages: vec![ChatMessage::user("hi")], ..Default::default() };
+    let plain = ChatRequest {
+        messages: vec![ChatMessage::user("hi")],
+        ..Default::default()
+    };
     let b = build_chat_body(&plain, "m", KeepAlive::Forever, 8192, &[]).unwrap();
     assert_eq!(b["keep_alive"], -1);
     assert_eq!(b["options"], json!({"num_ctx": 8192}));
@@ -135,10 +187,28 @@ fn chat_body_shape() {
     assert!(b.get("keep_alive").is_none());
     assert!(b.get("options").is_none());
 
-    let bad = ChatRequest { messages: vec![ChatMessage { role: "tool".into(), content: "x".into() }], ..Default::default() };
-    assert_eq!(build_chat_body(&bad, "m", KeepAlive::Default, 0, &[]).unwrap_err().code, ErrorCode::InvalidInput);
-    let bad = ChatRequest { messages: vec![ChatMessage::user("x")], images: vec!["data:image/png,raw".into()], ..Default::default() };
-    assert_eq!(validate_chat(&bad).unwrap_err().code, ErrorCode::InvalidInput);
+    let bad = ChatRequest {
+        messages: vec![ChatMessage {
+            role: "tool".into(),
+            content: "x".into(),
+        }],
+        ..Default::default()
+    };
+    assert_eq!(
+        build_chat_body(&bad, "m", KeepAlive::Default, 0, &[])
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
+    let bad = ChatRequest {
+        messages: vec![ChatMessage::user("x")],
+        images: vec!["data:image/png,raw".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        validate_chat(&bad).unwrap_err().code,
+        ErrorCode::InvalidInput
+    );
 }
 
 #[tokio::test]
@@ -147,7 +217,10 @@ async fn work_tier_chat_sets_keep_alive_ctx_format_and_strips_think() {
     mount_models(&server, &[]).await;
     Mock::given(method("POST"))
         .and(path("/api/chat"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(chat_reply("<think>hmm</think>\n{\"price\": 12.5}")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(chat_reply("<think>hmm</think>\n{\"price\": 12.5}")),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -187,7 +260,14 @@ async fn quick_tier_resident_keeps_model_loaded() {
         .await;
     let a = build(&server.uri());
     // No tier = quick. Configured "Gemma3" resolves to "gemma3:latest".
-    let out = a.invoke(&IntentCtx::system(), "llm.chat", json!({"messages": [{"role": "user", "content": "hi"}]})).await.unwrap();
+    let out = a
+        .invoke(
+            &IntentCtx::system(),
+            "llm.chat",
+            json!({"messages": [{"role": "user", "content": "hi"}]}),
+        )
+        .await
+        .unwrap();
     assert_eq!(out["content"], "hello");
     assert_eq!(out["tier"], "quick");
     let bodies = chat_bodies(&server.received_requests().await.unwrap());
@@ -197,9 +277,21 @@ async fn quick_tier_resident_keeps_model_loaded() {
 
     // Non-resident quick tier uses the idle timeout; idle 0 falls back to Ollama's default.
     let a = build_with(&server.uri(), config("gemma3", false, "qwen3:8b", 300));
-    a.invoke(&IntentCtx::system(), "llm.chat", json!({"messages": [{"role": "user", "content": "hi"}]})).await.unwrap();
+    a.invoke(
+        &IntentCtx::system(),
+        "llm.chat",
+        json!({"messages": [{"role": "user", "content": "hi"}]}),
+    )
+    .await
+    .unwrap();
     let a = build_with(&server.uri(), config("gemma3", false, "qwen3:8b", 0));
-    a.invoke(&IntentCtx::system(), "llm.chat", json!({"tier": "work", "messages": [{"role": "user", "content": "hi"}]})).await.unwrap();
+    a.invoke(
+        &IntentCtx::system(),
+        "llm.chat",
+        json!({"tier": "work", "messages": [{"role": "user", "content": "hi"}]}),
+    )
+    .await
+    .unwrap();
     let bodies = chat_bodies(&server.received_requests().await.unwrap());
     assert_eq!(bodies[1]["keep_alive"], "300s");
     assert!(bodies[2].get("keep_alive").is_none());
@@ -209,11 +301,27 @@ async fn quick_tier_resident_keeps_model_loaded() {
 async fn unavailable_cases() {
     // Server down.
     let a = build("http://127.0.0.1:1");
-    let e = a.invoke(&IntentCtx::system(), "llm.chat", json!({"messages": [{"role": "user", "content": "hi"}]})).await.unwrap_err();
+    let e = a
+        .invoke(
+            &IntentCtx::system(),
+            "llm.chat",
+            json!({"messages": [{"role": "user", "content": "hi"}]}),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::Unavailable, "{e}");
-    let st = a.invoke(&IntentCtx::system(), "llm.status", json!({})).await.unwrap();
-    assert_eq!(st["quick"], json!({"available": false, "model": "Gemma3", "loaded": false}));
-    let st = a.invoke(&IntentCtx::system(), "ollama.status", json!({})).await.unwrap();
+    let st = a
+        .invoke(&IntentCtx::system(), "llm.status", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(
+        st["quick"],
+        json!({"available": false, "model": "Gemma3", "loaded": false})
+    );
+    let st = a
+        .invoke(&IntentCtx::system(), "ollama.status", json!({}))
+        .await
+        .unwrap();
     assert_eq!(st["reachable"], false);
     assert!(st["error"].is_string());
     assert_eq!(st["loaded"], json!([]));
@@ -222,16 +330,45 @@ async fn unavailable_cases() {
 
     // Model not downloaded.
     let server = MockServer::start().await;
-    Mock::given(method("GET")).and(path("/api/tags")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": []}))).mount(&server).await;
-    Mock::given(method("GET")).and(path("/api/ps")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": []}))).mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/tags"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": []})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/ps"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": []})))
+        .mount(&server)
+        .await;
     let a = build(&server.uri());
-    let e = a.invoke(&IntentCtx::system(), "llm.chat", json!({"tier": "work", "messages": [{"role": "user", "content": "hi"}]})).await.unwrap_err();
+    let e = a
+        .invoke(
+            &IntentCtx::system(),
+            "llm.chat",
+            json!({"tier": "work", "messages": [{"role": "user", "content": "hi"}]}),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::Unavailable);
-    assert!(e.message.contains("not downloaded in Ollama"), "{}", e.message);
+    assert!(
+        e.message.contains("not downloaded in Ollama"),
+        "{}",
+        e.message
+    );
     // Invalid input stays invalid.
-    let e = a.invoke(&IntentCtx::system(), "llm.chat", json!({"messages": []})).await.unwrap_err();
+    let e = a
+        .invoke(&IntentCtx::system(), "llm.chat", json!({"messages": []}))
+        .await
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::InvalidInput);
-    let e = a.invoke(&IntentCtx::system(), "llm.chat", json!({"tier": "huge", "messages": []})).await.unwrap_err();
+    let e = a
+        .invoke(
+            &IntentCtx::system(),
+            "llm.chat",
+            json!({"tier": "huge", "messages": []}),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::InvalidInput);
 }
 
@@ -246,7 +383,10 @@ async fn status_list_and_search() {
         .await;
     let a = build(&server.uri());
     // llm.status: bare tier map, as the router reads it.
-    let st = a.invoke(&IntentCtx::system(), "llm.status", json!({})).await.unwrap();
+    let st = a
+        .invoke(&IntentCtx::system(), "llm.status", json!({}))
+        .await
+        .unwrap();
     assert_eq!(
         st,
         json!({
@@ -254,12 +394,21 @@ async fn status_list_and_search() {
             "work": {"available": true, "model": "qwen3:8b", "loaded": false},
         })
     );
-    let st = a.invoke(&IntentCtx::system(), "ollama.status", json!({})).await.unwrap();
+    let st = a
+        .invoke(&IntentCtx::system(), "ollama.status", json!({}))
+        .await
+        .unwrap();
     assert_eq!(st["reachable"], true);
     assert_eq!(st["version"], "0.40.13");
     assert_eq!(st["loaded"], json!(["gemma3:latest"]));
-    assert_eq!(st["tiers"]["quick"], json!({"available": true, "model": "Gemma3", "loaded": true}));
-    let ls = a.invoke(&IntentCtx::system(), "ollama.list_models", json!({})).await.unwrap();
+    assert_eq!(
+        st["tiers"]["quick"],
+        json!({"available": true, "model": "Gemma3", "loaded": true})
+    );
+    let ls = a
+        .invoke(&IntentCtx::system(), "ollama.list_models", json!({}))
+        .await
+        .unwrap();
     assert_eq!(ls["models"].as_array().unwrap().len(), 4);
     assert_eq!(ls["models"][0]["type"], "llm");
     assert_eq!(ls["models"][0]["loaded"], true);
@@ -281,32 +430,70 @@ async fn load_and_unload() {
     Mock::given(method("POST"))
         .and(path("/api/generate"))
         .and(body_json(json!({"model": "qwen3:8b", "keep_alive": -1})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"model": "qwen3:8b", "response": "", "done": true, "done_reason": "load"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"model": "qwen3:8b", "response": "", "done": true, "done_reason": "load"}),
+        ))
         .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path("/api/generate"))
         .and(body_json(json!({"model": "qwen3:8b", "keep_alive": 0})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"model": "qwen3:8b", "response": "", "done": true, "done_reason": "unload"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"model": "qwen3:8b", "response": "", "done": true, "done_reason": "unload"}),
+        ))
         .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path("/api/generate"))
         .and(body_json(json!({"model": "missing:1b", "keep_alive": -1})))
-        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"error": "model 'missing:1b' not found"})))
+        .respond_with(
+            ResponseTemplate::new(404)
+                .set_body_json(json!({"error": "model 'missing:1b' not found"})),
+        )
         .mount(&server)
         .await;
     let a = build(&server.uri());
-    let out = a.invoke(&IntentCtx::system(), "ollama.load_model", json!({"model": "qwen3:8b"})).await.unwrap();
+    let out = a
+        .invoke(
+            &IntentCtx::system(),
+            "ollama.load_model",
+            json!({"model": "qwen3:8b"}),
+        )
+        .await
+        .unwrap();
     assert_eq!(out["loaded"], true);
     assert_eq!(out["via"], "http");
-    let out = a.invoke(&IntentCtx::system(), "ollama.unload_model", json!({"model": "qwen3:8b"})).await.unwrap();
-    assert_eq!(out, json!({"model": "qwen3:8b", "unloaded": true, "via": "http"}));
-    let e = a.invoke(&IntentCtx::system(), "ollama.load_model", json!({"model": "missing:1b"})).await.unwrap_err();
+    let out = a
+        .invoke(
+            &IntentCtx::system(),
+            "ollama.unload_model",
+            json!({"model": "qwen3:8b"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        out,
+        json!({"model": "qwen3:8b", "unloaded": true, "via": "http"})
+    );
+    let e = a
+        .invoke(
+            &IntentCtx::system(),
+            "ollama.load_model",
+            json!({"model": "missing:1b"}),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::NotFound);
-    let e = a.invoke(&IntentCtx::system(), "ollama.unload_model", json!({"model": ""})).await.unwrap_err();
+    let e = a
+        .invoke(
+            &IntentCtx::system(),
+            "ollama.unload_model",
+            json!({"model": ""}),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::InvalidInput);
 }
 

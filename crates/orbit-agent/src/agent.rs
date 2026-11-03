@@ -1,11 +1,11 @@
 //! Agent composition: builder, shared state ([`Core`]) and the background loops
 //! (reconcile, metrics, adapters).
 
+use crate::ambient::AnchorRpc;
 use crate::context::AgentContext;
 use crate::gate::BasicGate;
 use crate::handler::AgentHandler;
 use crate::mesh::Mesh;
-use crate::ambient::AnchorRpc;
 use crate::notify::{AgentNotifier, HistoryNotifier};
 use crate::router::Router;
 use crate::transport;
@@ -237,9 +237,9 @@ impl AgentBuilder {
             *core.notifier.write().unwrap() = Some(n);
         }
         // Persist every notification this node sends (notifications.list, ambient.feed).
-        let wrapped = core.notifier().map(|n| {
-            Arc::new(HistoryNotifier::new(n, core.store.clone())) as Arc<dyn Notifier>
-        });
+        let wrapped = core
+            .notifier()
+            .map(|n| Arc::new(HistoryNotifier::new(n, core.store.clone())) as Arc<dyn Notifier>);
         *core.notifier.write().unwrap() = wrapped;
         let mut scheduler = false;
         if self.assistant {
@@ -296,7 +296,10 @@ impl AgentBuilder {
         tasks.push(tokio::spawn(core.clone().reconcile_loop()));
         tasks.push(tokio::spawn(core.clone().metrics_loop()));
         tasks.push(tokio::spawn(crate::mesh::run(core.clone())));
-        tasks.push(tokio::spawn(crate::local_join::run(core.clone(), local_addr)));
+        tasks.push(tokio::spawn(crate::local_join::run(
+            core.clone(),
+            local_addr,
+        )));
         tasks.push(tokio::spawn(crate::llm_gateway::run(core.clone())));
         if scheduler {
             if let Some(h) = core.assistant.get().and_then(|rt| rt.start_scheduler()) {

@@ -33,7 +33,8 @@ impl ErrorCode {
         }
     }
     pub fn parse(s: &str) -> ErrorCode {
-        serde_json::from_value(serde_json::Value::String(s.to_string())).unwrap_or(ErrorCode::Internal)
+        serde_json::from_value(serde_json::Value::String(s.to_string()))
+            .unwrap_or(ErrorCode::Internal)
     }
 }
 
@@ -48,22 +49,38 @@ pub struct OrbitError {
 
 impl OrbitError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
-        OrbitError { code, message: message.into(), data: serde_json::Value::Null }
+        OrbitError {
+            code,
+            message: message.into(),
+            data: serde_json::Value::Null,
+        }
     }
     pub fn with_data(mut self, data: serde_json::Value) -> Self {
         self.data = data;
         self
     }
-    pub fn not_found(m: impl Into<String>) -> Self { Self::new(ErrorCode::NotFound, m) }
-    pub fn invalid(m: impl Into<String>) -> Self { Self::new(ErrorCode::InvalidInput, m) }
-    pub fn unavailable(m: impl Into<String>) -> Self { Self::new(ErrorCode::Unavailable, m) }
-    pub fn denied(m: impl Into<String>) -> Self { Self::new(ErrorCode::PermissionDenied, m) }
-    pub fn internal(m: impl Into<String>) -> Self { Self::new(ErrorCode::Internal, m) }
+    pub fn not_found(m: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotFound, m)
+    }
+    pub fn invalid(m: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InvalidInput, m)
+    }
+    pub fn unavailable(m: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Unavailable, m)
+    }
+    pub fn denied(m: impl Into<String>) -> Self {
+        Self::new(ErrorCode::PermissionDenied, m)
+    }
+    pub fn internal(m: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Internal, m)
+    }
     pub fn approval_required(approval_id: &str, m: impl Into<String>) -> Self {
-        Self::new(ErrorCode::ApprovalRequired, m).with_data(serde_json::json!({ "approval_id": approval_id }))
+        Self::new(ErrorCode::ApprovalRequired, m)
+            .with_data(serde_json::json!({ "approval_id": approval_id }))
     }
     pub fn rate_limited(retry_after_secs: u64, m: impl Into<String>) -> Self {
-        Self::new(ErrorCode::RateLimited, m).with_data(serde_json::json!({ "retry_after_secs": retry_after_secs }))
+        Self::new(ErrorCode::RateLimited, m)
+            .with_data(serde_json::json!({ "retry_after_secs": retry_after_secs }))
     }
 }
 
@@ -77,9 +94,13 @@ impl From<anyhow::Error> for OrbitError {
 }
 
 impl From<serde_json::Error> for OrbitError {
-    fn from(e: serde_json::Error) -> Self { OrbitError::invalid(e.to_string()) }
+    fn from(e: serde_json::Error) -> Self {
+        OrbitError::invalid(e.to_string())
+    }
 }
 
 impl From<std::io::Error> for OrbitError {
-    fn from(e: std::io::Error) -> Self { OrbitError::internal(e.to_string()) }
+    fn from(e: std::io::Error) -> Self {
+        OrbitError::internal(e.to_string())
+    }
 }

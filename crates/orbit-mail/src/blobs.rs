@@ -12,7 +12,9 @@ pub struct BlobStore {
 impl BlobStore {
     pub fn open(dir: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(dir)?;
-        Ok(BlobStore { dir: dir.to_path_buf() })
+        Ok(BlobStore {
+            dir: dir.to_path_buf(),
+        })
     }
 
     pub fn hash(raw: &[u8]) -> String {
@@ -49,7 +51,10 @@ impl BlobStore {
 
     pub fn get(&self, sha: &str) -> std::io::Result<Vec<u8>> {
         if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad blob id"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "bad blob id",
+            ));
         }
         let data = std::fs::read(self.path(sha))?;
         zstd::stream::decode_all(&data[..])

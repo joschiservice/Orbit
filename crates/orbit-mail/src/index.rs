@@ -17,15 +17,21 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use tantivy::collector::{Count, TopDocs};
 use tantivy::query::{
-    AllQuery, BooleanQuery, BoostQuery, DisjunctionMaxQuery, EmptyQuery, FuzzyTermQuery, Occur, PhraseQuery, Query, RangeQuery,
-    TermQuery, TermSetQuery,
+    AllQuery, BooleanQuery, BoostQuery, DisjunctionMaxQuery, EmptyQuery, FuzzyTermQuery, Occur,
+    PhraseQuery, Query, RangeQuery, TermQuery, TermSetQuery,
 };
 use tantivy::schema::{
-    Facet, FacetOptions, Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value, FAST, INDEXED, STORED, STRING,
+    Facet, FacetOptions, Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value,
+    FAST, INDEXED, STORED, STRING,
 };
 use tantivy::snippet::SnippetGenerator;
-use tantivy::tokenizer::{AsciiFoldingFilter, Language, LowerCaser, RemoveLongFilter, SimpleTokenizer, Stemmer, TextAnalyzer};
-use tantivy::{DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Score, TantivyDocument, Term};
+use tantivy::tokenizer::{
+    AsciiFoldingFilter, Language, LowerCaser, RemoveLongFilter, SimpleTokenizer, Stemmer,
+    TextAnalyzer,
+};
+use tantivy::{
+    DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Score, TantivyDocument, Term,
+};
 
 /// Writer heap budget.
 pub const WRITER_MEMORY: usize = 50_000_000;
@@ -69,8 +75,11 @@ pub struct Fields {
 }
 
 fn text(tokenizer: &str, stored: bool) -> TextOptions {
-    let o = TextOptions::default()
-        .set_indexing_options(TextFieldIndexing::default().set_tokenizer(tokenizer).set_index_option(IndexRecordOption::WithFreqsAndPositions));
+    let o = TextOptions::default().set_indexing_options(
+        TextFieldIndexing::default()
+            .set_tokenizer(tokenizer)
+            .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+    );
     if stored {
         o.set_stored()
     } else {
@@ -108,7 +117,10 @@ pub fn schema() -> (Schema, Fields) {
 }
 
 fn analyzer(lang: Option<Language>) -> TextAnalyzer {
-    let b = TextAnalyzer::builder(SimpleTokenizer::default()).filter(RemoveLongFilter::limit(64)).filter(LowerCaser).filter(AsciiFoldingFilter);
+    let b = TextAnalyzer::builder(SimpleTokenizer::default())
+        .filter(RemoveLongFilter::limit(64))
+        .filter(LowerCaser)
+        .filter(AsciiFoldingFilter);
     match lang {
         Some(l) => b.filter(Stemmer::new(l)).build(),
         None => b.build(),
@@ -140,7 +152,11 @@ pub fn detect_lang(text: &str) -> Option<&'static str> {
 /// (`\Inbox` → `/inbox`, `Work/Clients` → `/work/clients`).
 pub fn label_facet(label: &str) -> Option<Facet> {
     let l = label.trim().trim_start_matches('\\').to_lowercase();
-    let parts: Vec<&str> = l.split('/').map(str::trim).filter(|p| !p.is_empty()).collect();
+    let parts: Vec<&str> = l
+        .split('/')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
     if parts.is_empty() {
         None
     } else {
@@ -215,8 +231,18 @@ impl MailIndex {
         let d = tantivy::directory::MmapDirectory::open(dir)?;
         let index = Index::open_or_create(d, schema)?;
         register_tokenizers(&index);
-        let reader = index.reader_builder().reload_policy(ReloadPolicy::OnCommitWithDelay).try_into()?;
-        Ok(MailIndex { index, reader, writer: Mutex::new(None), f, pending: AtomicUsize::new(0), recreated: false })
+        let reader = index
+            .reader_builder()
+            .reload_policy(ReloadPolicy::OnCommitWithDelay)
+            .try_into()?;
+        Ok(MailIndex {
+            index,
+            reader,
+            writer: Mutex::new(None),
+            f,
+            pending: AtomicUsize::new(0),
+            recreated: false,
+        })
     }
 
     pub fn open(dir: &Path) -> Result<Self> {
@@ -246,9 +272,21 @@ impl MailIndex {
 
     fn from_index(index: Index, f: Fields, recreated: bool) -> Result<Self> {
         register_tokenizers(&index);
-        let writer = index.writer_with_num_threads(1, WRITER_MEMORY).context("opening the index writer (is another orbit-mail running?)")?;
-        let reader = index.reader_builder().reload_policy(ReloadPolicy::OnCommitWithDelay).try_into()?;
-        Ok(MailIndex { index, reader, writer: Mutex::new(Some(writer)), f, pending: AtomicUsize::new(0), recreated })
+        let writer = index
+            .writer_with_num_threads(1, WRITER_MEMORY)
+            .context("opening the index writer (is another orbit-mail running?)")?;
+        let reader = index
+            .reader_builder()
+            .reload_policy(ReloadPolicy::OnCommitWithDelay)
+            .try_into()?;
+        Ok(MailIndex {
+            index,
+            reader,
+            writer: Mutex::new(Some(writer)),
+            f,
+            pending: AtomicUsize::new(0),
+            recreated,
+        })
     }
 
     fn w(&self) -> std::sync::MutexGuard<'_, Option<IndexWriter>> {
@@ -346,7 +384,10 @@ impl MailIndex {
     }
 
     pub fn delete_all(&self) -> Result<()> {
-        self.w().as_mut().context("the index is closed or read-only")?.delete_all_documents()?;
+        self.w()
+            .as_mut()
+            .context("the index is closed or read-only")?
+            .delete_all_documents()?;
         self.pending.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
@@ -369,13 +410,23 @@ impl MailIndex {
 
     pub fn contains(&self, id: &str) -> bool {
         let s = self.reader.searcher();
-        s.search(&TermQuery::new(Term::from_field_text(self.f.id, id), IndexRecordOption::Basic), &Count).map(|n| n > 0).unwrap_or(false)
+        s.search(
+            &TermQuery::new(
+                Term::from_field_text(self.f.id, id),
+                IndexRecordOption::Basic,
+            ),
+            &Count,
+        )
+        .map(|n| n > 0)
+        .unwrap_or(false)
     }
 
     // ------------------------------------------------------------ query building
 
     fn analyze(&self, field: Field, text: &str) -> Vec<(usize, String)> {
-        let Ok(mut a) = self.index.tokenizer_for_field(field) else { return vec![] };
+        let Ok(mut a) = self.index.tokenizer_for_field(field) else {
+            return vec![];
+        };
         let mut ts = a.token_stream(text);
         let mut out = vec![];
         while ts.advance() {
@@ -392,21 +443,37 @@ impl MailIndex {
             0 => None,
             1 => {
                 let term = Term::from_field_text(field, &toks[0].1);
-                let exact: Box<dyn Query> = Box::new(TermQuery::new(term.clone(), IndexRecordOption::WithFreqs));
+                let exact: Box<dyn Query> =
+                    Box::new(TermQuery::new(term.clone(), IndexRecordOption::WithFreqs));
                 let len = toks[0].1.chars().count();
                 if !fuzzy || len < PREFIX_MIN_LEN {
                     return Some(exact);
                 }
                 let mut clauses: Vec<(Occur, Box<dyn Query>)> = vec![(Occur::Should, exact)];
                 if len >= FUZZY_MIN_LEN {
-                    clauses.push((Occur::Should, Box::new(BoostQuery::new(Box::new(FuzzyTermQuery::new(term.clone(), 1, true)), 0.5))));
+                    clauses.push((
+                        Occur::Should,
+                        Box::new(BoostQuery::new(
+                            Box::new(FuzzyTermQuery::new(term.clone(), 1, true)),
+                            0.5,
+                        )),
+                    ));
                 }
                 // Prefix: German compounds ("heizung" → "heizungswartung").
-                clauses.push((Occur::Should, Box::new(BoostQuery::new(Box::new(FuzzyTermQuery::new_prefix(term, 0, false)), 0.4))));
+                clauses.push((
+                    Occur::Should,
+                    Box::new(BoostQuery::new(
+                        Box::new(FuzzyTermQuery::new_prefix(term, 0, false)),
+                        0.4,
+                    )),
+                ));
                 Some(Box::new(BooleanQuery::new(clauses)))
             }
             _ => {
-                let terms = toks.into_iter().map(|(p, t)| (p, Term::from_field_text(field, &t))).collect();
+                let terms = toks
+                    .into_iter()
+                    .map(|(p, t)| (p, Term::from_field_text(field, &t)))
+                    .collect();
                 Some(Box::new(PhraseQuery::new_with_offset(terms)))
             }
         }
@@ -416,7 +483,10 @@ impl MailIndex {
     fn multi(&self, fields: &[(Field, Score, bool)], text: &str, fuzzy: bool) -> Box<dyn Query> {
         let subs: Vec<Box<dyn Query>> = fields
             .iter()
-            .filter_map(|(f, boost, fuzzable)| self.field_query(*f, text, fuzzy && *fuzzable).map(|q| Box::new(BoostQuery::new(q, *boost)) as Box<dyn Query>))
+            .filter_map(|(f, boost, fuzzable)| {
+                self.field_query(*f, text, fuzzy && *fuzzable)
+                    .map(|q| Box::new(BoostQuery::new(q, *boost)) as Box<dyn Query>)
+            })
             .collect();
         if subs.is_empty() {
             // Nothing indexable (e.g. only punctuation): matches nothing rather than all.
@@ -454,22 +524,53 @@ impl MailIndex {
                 if let Some(q) = self.field_query(f.from, v, false) {
                     subs.push(q);
                 }
-                subs.push(Box::new(TermQuery::new(Term::from_field_text(f.from_addr, &v.to_lowercase()), IndexRecordOption::Basic)));
-                Box::new(BooleanQuery::new(subs.into_iter().map(|q| (Occur::Should, q)).collect()))
+                subs.push(Box::new(TermQuery::new(
+                    Term::from_field_text(f.from_addr, &v.to_lowercase()),
+                    IndexRecordOption::Basic,
+                )));
+                Box::new(BooleanQuery::new(
+                    subs.into_iter().map(|q| (Occur::Should, q)).collect(),
+                ))
             }
             Q::To(v) => self.multi(&[(f.to, 1.0, false), (f.cc, 0.8, false)], v, false),
             Q::Cc(v) => self.multi(&[(f.cc, 1.0, false)], v, false),
-            Q::Subject(v) => self.multi(&[(f.subject, 1.0, false), (f.subject_de, 0.9, false), (f.subject_en, 0.9, false)], v, false),
+            Q::Subject(v) => self.multi(
+                &[
+                    (f.subject, 1.0, false),
+                    (f.subject_de, 0.9, false),
+                    (f.subject_en, 0.9, false),
+                ],
+                v,
+                false,
+            ),
             Q::Filename(v) => self.multi(&[(f.attachment_names, 1.0, false)], v, false),
             Q::Label(l) => match label_facet(l) {
-                Some(facet) => Box::new(TermQuery::new(Term::from_facet(f.labels, &facet), IndexRecordOption::Basic)),
+                Some(facet) => Box::new(TermQuery::new(
+                    Term::from_facet(f.labels, &facet),
+                    IndexRecordOption::Basic,
+                )),
                 None => Box::new(EmptyQuery),
             },
-            Q::Account(a) => Box::new(TermQuery::new(Term::from_field_text(f.account, &a.to_lowercase()), IndexRecordOption::Basic)),
-            Q::HasAttachment => Box::new(TermQuery::new(Term::from_field_bool(f.has_attachment, true), IndexRecordOption::Basic)),
-            Q::Deleted => Box::new(TermQuery::new(Term::from_field_bool(f.deleted, true), IndexRecordOption::Basic)),
-            Q::After(ms) => Box::new(RangeQuery::new(Bound::Included(Term::from_field_i64(f.date, *ms)), Bound::Unbounded)),
-            Q::Before(ms) => Box::new(RangeQuery::new(Bound::Unbounded, Bound::Excluded(Term::from_field_i64(f.date, *ms)))),
+            Q::Account(a) => Box::new(TermQuery::new(
+                Term::from_field_text(f.account, &a.to_lowercase()),
+                IndexRecordOption::Basic,
+            )),
+            Q::HasAttachment => Box::new(TermQuery::new(
+                Term::from_field_bool(f.has_attachment, true),
+                IndexRecordOption::Basic,
+            )),
+            Q::Deleted => Box::new(TermQuery::new(
+                Term::from_field_bool(f.deleted, true),
+                IndexRecordOption::Basic,
+            )),
+            Q::After(ms) => Box::new(RangeQuery::new(
+                Bound::Included(Term::from_field_i64(f.date, *ms)),
+                Bound::Unbounded,
+            )),
+            Q::Before(ms) => Box::new(RangeQuery::new(
+                Bound::Unbounded,
+                Bound::Excluded(Term::from_field_i64(f.date, *ms)),
+            )),
         }
     }
 
@@ -481,7 +582,11 @@ impl MailIndex {
                 (Occur::Must, Box::new(AllQuery)),
                 (Occur::MustNot, self.build_query(inner, fuzzy)),
             ])),
-            Node::Or(v) => Box::new(BooleanQuery::new(v.iter().map(|c| (Occur::Should, self.build_query(c, fuzzy))).collect())),
+            Node::Or(v) => Box::new(BooleanQuery::new(
+                v.iter()
+                    .map(|c| (Occur::Should, self.build_query(c, fuzzy)))
+                    .collect(),
+            )),
             Node::And(v) => {
                 if v.is_empty() {
                     return Box::new(AllQuery);
@@ -489,7 +594,9 @@ impl MailIndex {
                 let mut clauses: Vec<(Occur, Box<dyn Query>)> = vec![];
                 for c in v {
                     match c {
-                        Node::Not(inner) => clauses.push((Occur::MustNot, self.build_query(inner, fuzzy))),
+                        Node::Not(inner) => {
+                            clauses.push((Occur::MustNot, self.build_query(inner, fuzzy)))
+                        }
                         other => clauses.push((Occur::Must, self.build_query(other, fuzzy))),
                     }
                 }
@@ -505,13 +612,22 @@ impl MailIndex {
         let filter: Vec<(Occur, Box<dyn Query>)> = accounts
             .iter()
             .map(|a| {
-                (Occur::Should, Box::new(TermQuery::new(Term::from_field_text(self.f.account, a), IndexRecordOption::Basic)) as Box<dyn Query>)
+                (
+                    Occur::Should,
+                    Box::new(TermQuery::new(
+                        Term::from_field_text(self.f.account, a),
+                        IndexRecordOption::Basic,
+                    )) as Box<dyn Query>,
+                )
             })
             .collect();
         // The filter must not contribute to the score.
         Box::new(BooleanQuery::new(vec![
             (Occur::Must, q),
-            (Occur::Must, Box::new(BoostQuery::new(Box::new(BooleanQuery::new(filter)), 0.0))),
+            (
+                Occur::Must,
+                Box::new(BoostQuery::new(Box::new(BooleanQuery::new(filter)), 0.0)),
+            ),
         ]))
     }
 
@@ -527,22 +643,58 @@ impl MailIndex {
                 .unwrap_or(0)
         };
         if q.has_free_text() {
-            let (n, top) = searcher.search(&query, &(Count, TopDocs::with_limit(limit).and_offset(opts.offset).order_by_score()))?;
-            Ok((n, top.into_iter().map(|(s, a)| (s, date_of(a), a)).collect(), query))
+            let (n, top) = searcher.search(
+                &query,
+                &(
+                    Count,
+                    TopDocs::with_limit(limit)
+                        .and_offset(opts.offset)
+                        .order_by_score(),
+                ),
+            )?;
+            Ok((
+                n,
+                top.into_iter().map(|(s, a)| (s, date_of(a), a)).collect(),
+                query,
+            ))
         } else {
-            let (n, top) =
-                searcher.search(&query, &(Count, TopDocs::with_limit(limit).and_offset(opts.offset).order_by_fast_field::<i64>("date", Order::Desc)))?;
-            Ok((n, top.into_iter().map(|(d, a)| (1.0, d.unwrap_or(0), a)).collect(), query))
+            let (n, top) = searcher.search(
+                &query,
+                &(
+                    Count,
+                    TopDocs::with_limit(limit)
+                        .and_offset(opts.offset)
+                        .order_by_fast_field::<i64>("date", Order::Desc),
+                ),
+            )?;
+            Ok((
+                n,
+                top.into_iter()
+                    .map(|(d, a)| (1.0, d.unwrap_or(0), a))
+                    .collect(),
+                query,
+            ))
         }
     }
 
     /// Which of `ids` match `filter` (no free text) within `accounts`.
-    pub fn filter_ids(&self, filter: &Node, accounts: &[String], ids: &[String]) -> Result<std::collections::HashSet<String>> {
+    pub fn filter_ids(
+        &self,
+        filter: &Node,
+        accounts: &[String],
+        ids: &[String],
+    ) -> Result<std::collections::HashSet<String>> {
         if ids.is_empty() || accounts.is_empty() {
             return Ok(Default::default());
         }
-        let terms: Vec<Term> = ids.iter().map(|id| Term::from_field_text(self.f.id, id)).collect();
-        let q = BooleanQuery::new(vec![(Occur::Must, self.build_query(filter, false)), (Occur::Must, Box::new(TermSetQuery::new(terms)))]);
+        let terms: Vec<Term> = ids
+            .iter()
+            .map(|id| Term::from_field_text(self.f.id, id))
+            .collect();
+        let q = BooleanQuery::new(vec![
+            (Occur::Must, self.build_query(filter, false)),
+            (Occur::Must, Box::new(TermSetQuery::new(terms))),
+        ]);
         let query = self.with_account_filter(Box::new(q), accounts);
         let searcher = self.reader.searcher();
         let top = searcher.search(&query, &TopDocs::with_limit(ids.len()).order_by_score())?;
@@ -557,11 +709,18 @@ impl MailIndex {
     }
 
     /// Search. Results are BM25-ranked when the query has free text, else newest first.
-    pub fn search(&self, q: &Node, opts: &SearchOpts) -> Result<SearchResult> { self.search_fuzzy(q, opts, true) }
+    pub fn search(&self, q: &Node, opts: &SearchOpts) -> Result<SearchResult> {
+        self.search_fuzzy(q, opts, true)
+    }
 
     /// [`MailIndex::search`]; `allow_fuzzy: false` skips the typo-tolerant retry (used
     /// when matches by meaning cover loose queries; its loose hits would only add noise).
-    pub fn search_fuzzy(&self, q: &Node, opts: &SearchOpts, allow_fuzzy: bool) -> Result<SearchResult> {
+    pub fn search_fuzzy(
+        &self,
+        q: &Node,
+        opts: &SearchOpts,
+        allow_fuzzy: bool,
+    ) -> Result<SearchResult> {
         if opts.accounts.is_empty() {
             return Ok(SearchResult::default());
         }
@@ -577,17 +736,26 @@ impl MailIndex {
         let gens: Vec<SnippetGenerator> = [self.f.body, self.f.body_de, self.f.body_en]
             .iter()
             .filter_map(|f| {
-                SnippetGenerator::create(&searcher, query.as_ref(), *f).ok().map(|mut g| {
-                    g.set_max_num_chars(SNIPPET_CHARS);
-                    g
-                })
+                SnippetGenerator::create(&searcher, query.as_ref(), *f)
+                    .ok()
+                    .map(|mut g| {
+                        g.set_max_num_chars(SNIPPET_CHARS);
+                        g
+                    })
             })
             .collect();
         let mut hits = Vec::with_capacity(top.len());
         for (score, date_ms, addr) in top {
             let doc: TantivyDocument = searcher.doc(addr)?;
-            let id = doc.get_first(self.f.id).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-            let body = doc.get_first(self.f.body).and_then(|v| v.as_str()).unwrap_or_default();
+            let id = doc
+                .get_first(self.f.id)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let body = doc
+                .get_first(self.f.body)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
             let mut snippet = None;
             for g in &gens {
                 let s = g.snippet(body);
@@ -597,14 +765,26 @@ impl MailIndex {
                 }
             }
             let (plain, html) = match snippet {
-                Some(s) => (s.fragment().trim().to_string(), s.to_html().trim().to_string()),
+                Some(s) => (
+                    s.fragment().trim().to_string(),
+                    s.to_html().trim().to_string(),
+                ),
                 None => {
                     let p = crate::mime::preview(body, SNIPPET_CHARS);
-                    let h = p.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                    let h = p
+                        .replace('&', "&amp;")
+                        .replace('<', "&lt;")
+                        .replace('>', "&gt;");
                     (p, h)
                 }
             };
-            hits.push(IndexHit { id, score, date_ms, snippet: crate::mime::preview(&plain, SNIPPET_CHARS + 20), snippet_html: html });
+            hits.push(IndexHit {
+                id,
+                score,
+                date_ms,
+                snippet: crate::mime::preview(&plain, SNIPPET_CHARS + 20),
+                snippet_html: html,
+            });
         }
         Ok(SearchResult { total, hits, fuzzy })
     }
@@ -619,7 +799,10 @@ mod tests {
     const DAY: i64 = 86_400_000;
 
     fn addr(name: &str, a: &str) -> Addr {
-        Addr { name: name.into(), address: a.into() }
+        Addr {
+            name: name.into(),
+            address: a.into(),
+        }
     }
 
     fn doc(id: &str, subject: &str, body: &str) -> IndexDoc {
@@ -646,8 +829,18 @@ mod tests {
     }
 
     fn ids(ix: &MailIndex, q: &str) -> Vec<String> {
-        let opts = SearchOpts { accounts: vec!["acc".into(), "other".into()], limit: 20, offset: 0 };
-        let mut v: Vec<String> = ix.search(&parse_at(q, NOW).unwrap(), &opts).unwrap().hits.into_iter().map(|h| h.id).collect();
+        let opts = SearchOpts {
+            accounts: vec!["acc".into(), "other".into()],
+            limit: 20,
+            offset: 0,
+        };
+        let mut v: Vec<String> = ix
+            .search(&parse_at(q, NOW).unwrap(), &opts)
+            .unwrap()
+            .hits
+            .into_iter()
+            .map(|h| h.id)
+            .collect();
         v.sort();
         v
     }
@@ -718,26 +911,63 @@ mod tests {
         assert_eq!(ids(&ix, "\"talked about the invoice\""), vec!["b"]);
         assert_eq!(ids(&ix, "\"invoice talked\""), Vec::<String>::new());
         assert_eq!(ids(&ix, ""), vec!["a", "b", "c"]);
-        let before = crate::query::day_start_ms(chrono::DateTime::from_timestamp_millis(NOW - 10 * DAY).unwrap().date_naive());
-        let date = chrono::DateTime::from_timestamp_millis(before).unwrap().with_timezone(&chrono::Local).format("%Y/%m/%d").to_string();
+        let before = crate::query::day_start_ms(
+            chrono::DateTime::from_timestamp_millis(NOW - 10 * DAY)
+                .unwrap()
+                .date_naive(),
+        );
+        let date = chrono::DateTime::from_timestamp_millis(before)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%Y/%m/%d")
+            .to_string();
         assert_eq!(ids(&ix, &format!("before:{date}")), vec!["a"]);
         assert_eq!(ids(&ix, &format!("after:{date}")), vec!["b", "c"]);
 
         // Subject outranks body for the same word.
-        let opts = SearchOpts { accounts: vec!["acc".into()], limit: 10, offset: 0 };
-        let r = ix.search(&parse_at("invoice", NOW).unwrap(), &opts).unwrap();
-        assert_eq!(r.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), vec!["a", "b"]);
+        let opts = SearchOpts {
+            accounts: vec!["acc".into()],
+            limit: 10,
+            offset: 0,
+        };
+        let r = ix
+            .search(&parse_at("invoice", NOW).unwrap(), &opts)
+            .unwrap();
+        assert_eq!(
+            r.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
         assert_eq!(r.total, 2);
         // Account filter: "other" is not allowed here.
-        assert!(ix.search(&parse_at("party", NOW).unwrap(), &opts).unwrap().hits.is_empty());
+        assert!(ix
+            .search(&parse_at("party", NOW).unwrap(), &opts)
+            .unwrap()
+            .hits
+            .is_empty());
         // Without free text: newest first.
-        let r = ix.search(&parse_at("label:inbox OR label:sent", NOW).unwrap(), &opts).unwrap();
-        assert_eq!(r.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), vec!["b", "a"]);
+        let r = ix
+            .search(&parse_at("label:inbox OR label:sent", NOW).unwrap(), &opts)
+            .unwrap();
+        assert_eq!(
+            r.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+            vec!["b", "a"]
+        );
         // `*`: everything, newest first.
         let r = ix.search(&parse_at("*", NOW).unwrap(), &opts).unwrap();
-        assert_eq!((r.total, r.hits.first().map(|h| h.id.as_str())), (2, Some("b")));
+        assert_eq!(
+            (r.total, r.hits.first().map(|h| h.id.as_str())),
+            (2, Some("b"))
+        );
         // Offset.
-        let r = ix.search(&parse_at("", NOW).unwrap(), &SearchOpts { offset: 1, ..opts.clone() }).unwrap();
+        let r = ix
+            .search(
+                &parse_at("", NOW).unwrap(),
+                &SearchOpts {
+                    offset: 1,
+                    ..opts.clone()
+                },
+            )
+            .unwrap();
         assert_eq!(r.hits.len(), 1);
         assert_eq!(r.total, 2);
     }
@@ -745,13 +975,26 @@ mod tests {
     #[test]
     fn fuzzy_fallback() {
         let ix = index(&[
-            doc("f1", "Appointment confirmation", "Your appointment with the dentist is confirmed for Monday."),
+            doc(
+                "f1",
+                "Appointment confirmation",
+                "Your appointment with the dentist is confirmed for Monday.",
+            ),
             doc("f2", "Other", "Nothing related here at all."),
         ]);
-        let opts = SearchOpts { accounts: vec!["acc".into()], limit: 10, offset: 0 };
-        let r = ix.search(&parse_at("apointment", NOW).unwrap(), &opts).unwrap();
+        let opts = SearchOpts {
+            accounts: vec!["acc".into()],
+            limit: 10,
+            offset: 0,
+        };
+        let r = ix
+            .search(&parse_at("apointment", NOW).unwrap(), &opts)
+            .unwrap();
         assert!(r.fuzzy);
-        assert_eq!(r.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), vec!["f1"]);
+        assert_eq!(
+            r.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+            vec!["f1"]
+        );
         // Short terms are not fuzzed.
         let r = ix.search(&parse_at("dentst", NOW).unwrap(), &opts).unwrap();
         assert_eq!(r.hits.len(), 1, "6 chars, distance 1");
@@ -760,28 +1003,56 @@ mod tests {
         let r = ix.search(&parse_at("hre", NOW).unwrap(), &opts).unwrap();
         assert!(r.hits.is_empty(), "3 chars: no fuzzy");
         // Prefix fallback for German compounds.
-        let ix2 = index(&[doc("c1", "Heizungswartung am Montag", "Die jährliche Wartung findet statt.")]);
-        let r = ix2.search(&parse_at("heizung", NOW).unwrap(), &opts).unwrap();
+        let ix2 = index(&[doc(
+            "c1",
+            "Heizungswartung am Montag",
+            "Die jährliche Wartung findet statt.",
+        )]);
+        let r = ix2
+            .search(&parse_at("heizung", NOW).unwrap(), &opts)
+            .unwrap();
         assert_eq!(r.hits.len(), 1);
         assert!(r.fuzzy);
         // Exact hits do not trigger fuzzy.
-        let r = ix.search(&parse_at("dentist", NOW).unwrap(), &opts).unwrap();
+        let r = ix
+            .search(&parse_at("dentist", NOW).unwrap(), &opts)
+            .unwrap();
         assert!(!r.fuzzy);
     }
 
     #[test]
     fn snippets_are_highlighted() {
-        let long = format!("{} The parcel tracking number is ZX123 and the courier arrives tomorrow. {}", "Lorem ipsum dolor sit amet. ".repeat(30), "Filler text. ".repeat(30));
+        let long = format!(
+            "{} The parcel tracking number is ZX123 and the courier arrives tomorrow. {}",
+            "Lorem ipsum dolor sit amet. ".repeat(30),
+            "Filler text. ".repeat(30)
+        );
         let ix = index(&[doc("s1", "Delivery", &long), doc("s2", "Wohnung", "Die Kündigungsfristen stehen im Vertrag. Weitere Informationen folgen in Kürze, bitte haben Sie etwas Geduld.")]);
-        let opts = SearchOpts { accounts: vec!["acc".into()], limit: 10, offset: 0 };
-        let r = ix.search(&parse_at("courier", NOW).unwrap(), &opts).unwrap();
+        let opts = SearchOpts {
+            accounts: vec!["acc".into()],
+            limit: 10,
+            offset: 0,
+        };
+        let r = ix
+            .search(&parse_at("courier", NOW).unwrap(), &opts)
+            .unwrap();
         let h = &r.hits[0];
         assert!(h.snippet.contains("courier arrives"), "{}", h.snippet);
-        assert!(h.snippet_html.contains("<b>courier</b>"), "{}", h.snippet_html);
+        assert!(
+            h.snippet_html.contains("<b>courier</b>"),
+            "{}",
+            h.snippet_html
+        );
         assert!(h.snippet.len() < 400);
         // Highlighting through the stemmed field.
-        let r = ix.search(&parse_at("Kündigungsfrist", NOW).unwrap(), &opts).unwrap();
-        assert!(r.hits[0].snippet_html.contains("<b>Kündigungsfristen</b>"), "{}", r.hits[0].snippet_html);
+        let r = ix
+            .search(&parse_at("Kündigungsfrist", NOW).unwrap(), &opts)
+            .unwrap();
+        assert!(
+            r.hits[0].snippet_html.contains("<b>Kündigungsfristen</b>"),
+            "{}",
+            r.hits[0].snippet_html
+        );
     }
 
     #[test]
@@ -801,7 +1072,10 @@ mod tests {
     #[test]
     fn labels() {
         assert_eq!(label_facet("\\Inbox").unwrap().to_string(), "/inbox");
-        assert_eq!(label_facet("Work/Clients").unwrap().to_string(), "/work/clients");
+        assert_eq!(
+            label_facet("Work/Clients").unwrap().to_string(),
+            "/work/clients"
+        );
         assert!(label_facet("  ").is_none());
     }
 }

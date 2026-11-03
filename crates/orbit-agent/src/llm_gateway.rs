@@ -59,10 +59,16 @@ fn listen_addrs() -> Vec<SocketAddr> {
 }
 
 fn docker0_ip() -> Option<std::net::IpAddr> {
-    let out = std::process::Command::new("ip").args(["-4", "-o", "addr", "show", "docker0"]).output().ok()?;
+    let out = std::process::Command::new("ip")
+        .args(["-4", "-o", "addr", "show", "docker0"])
+        .output()
+        .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     // "4: docker0    inet 172.17.0.1/16 brd …"
-    let cidr = text.split_whitespace().skip_while(|w| *w != "inet").nth(1)?;
+    let cidr = text
+        .split_whitespace()
+        .skip_while(|w| *w != "inet")
+        .nth(1)?;
     cidr.split('/').next()?.parse().ok()
 }
 
@@ -85,7 +91,9 @@ pub(crate) async fn run(core: Arc<Core>) {
                 tracing::info!(%addr, "llm gateway listening");
                 let (app, stop) = (app.clone(), core.shutdown.clone());
                 tokio::spawn(async move {
-                    let _ = axum::serve(l, app).with_graceful_shutdown(async move { stop.cancelled().await }).await;
+                    let _ = axum::serve(l, app)
+                        .with_graceful_shutdown(async move { stop.cancelled().await })
+                        .await;
                 });
             }
             Err(e) => tracing::warn!(%addr, error = %e, "llm gateway: cannot listen"),
@@ -94,16 +102,34 @@ pub(crate) async fn run(core: Arc<Core>) {
 }
 
 fn error(status: StatusCode, message: impl Into<String>) -> Response {
-    (status, Json(json!({ "error": { "message": message.into(), "type": "orbit_error" } }))).into_response()
+    (
+        status,
+        Json(json!({ "error": { "message": message.into(), "type": "orbit_error" } })),
+    )
+        .into_response()
 }
 
 fn authorized(core: &Core, headers: &HeaderMap) -> bool {
-    let Some(want) = core.secrets.read().unwrap().get(TOKEN_SECRET).map(String::from).or_else(|| {
-        orbit_core::paths::Secrets::load(&core.paths.secrets_toml()).ok()?.get(TOKEN_SECRET).map(String::from)
-    }) else {
+    let Some(want) = core
+        .secrets
+        .read()
+        .unwrap()
+        .get(TOKEN_SECRET)
+        .map(String::from)
+        .or_else(|| {
+            orbit_core::paths::Secrets::load(&core.paths.secrets_toml())
+                .ok()?
+                .get(TOKEN_SECRET)
+                .map(String::from)
+        })
+    else {
         return false;
     };
-    let got = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
+    let got = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
     !want.is_empty() && constant_time_eq(got.as_bytes(), want.as_bytes())
 }
 
@@ -113,7 +139,10 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 async fn models(State(core): State<Arc<Core>>, headers: HeaderMap) -> Response {
     if !authorized(&core, &headers) {
-        return error(StatusCode::UNAUTHORIZED, "missing or wrong Orbit gateway token");
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "missing or wrong Orbit gateway token",
+        );
     }
     let cfg = core.config.snapshot();
     let mut ids = vec!["quick".to_string(), "work".to_string()];
@@ -122,17 +151,27 @@ async fn models(State(core): State<Arc<Core>>, headers: HeaderMap) -> Response {
             ids.push(m.clone());
         }
     }
-    let data: Vec<Value> = ids.iter().map(|id| json!({ "id": id, "object": "model", "owned_by": "orbit" })).collect();
+    let data: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({ "id": id, "object": "model", "owned_by": "orbit" }))
+        .collect();
     Json(json!({ "object": "list", "data": data })).into_response()
 }
 
 /// OpenAI chat request → Orbit `ChatRequest`.
 pub(crate) fn to_chat_request(body: &Value, work_model: &str) -> Result<ChatRequest, String> {
     let model = body["model"].as_str().unwrap_or("quick");
-    let tier = if model == "work" || (!work_model.is_empty() && model == work_model) { Tier::Work } else { Tier::Quick };
+    let tier = if model == "work" || (!work_model.is_empty() && model == work_model) {
+        Tier::Work
+    } else {
+        Tier::Quick
+    };
     let mut messages = vec![];
     let mut images = vec![];
-    for m in body["messages"].as_array().ok_or("messages must be an array")? {
+    for m in body["messages"]
+        .as_array()
+        .ok_or("messages must be an array")?
+    {
         let role = match m["role"].as_str().unwrap_or("user") {
             "developer" => "system",
             r @ ("system" | "user" | "assistant") => r,
@@ -146,7 +185,9 @@ pub(crate) fn to_chat_request(body: &Value, work_model: &str) -> Result<ChatRequ
                     match p["type"].as_str() {
                         Some("text") => text.push(p["text"].as_str().unwrap_or("").to_string()),
                         Some("image_url") => {
-                            if let Some(u) = p["image_url"]["url"].as_str().or(p["image_url"].as_str()) {
+                            if let Some(u) =
+                                p["image_url"]["url"].as_str().or(p["image_url"].as_str())
+                            {
                                 images.push(u.to_string());
                             }
                         }
@@ -157,13 +198,18 @@ pub(crate) fn to_chat_request(body: &Value, work_model: &str) -> Result<ChatRequ
             }
             _ => String::new(),
         };
-        messages.push(ChatMessage { role: role.into(), content });
+        messages.push(ChatMessage {
+            role: role.into(),
+            content,
+        });
     }
     if messages.is_empty() {
         return Err("messages is empty".into());
     }
     let json_schema = match body["response_format"]["type"].as_str() {
-        Some("json_schema") => body["response_format"]["json_schema"]["schema"].clone().into(),
+        Some("json_schema") => body["response_format"]["json_schema"]["schema"]
+            .clone()
+            .into(),
         Some("json_object") => Some(json!({ "type": "object" })),
         _ => None,
     }
@@ -172,7 +218,10 @@ pub(crate) fn to_chat_request(body: &Value, work_model: &str) -> Result<ChatRequ
         tier: Some(tier),
         messages,
         temperature: body["temperature"].as_f64().map(|t| t as f32),
-        max_tokens: body["max_completion_tokens"].as_u64().or(body["max_tokens"].as_u64()).map(|t| t as u32),
+        max_tokens: body["max_completion_tokens"]
+            .as_u64()
+            .or(body["max_tokens"].as_u64())
+            .map(|t| t as u32),
         json_schema,
         images,
         stream_id: None,
@@ -180,9 +229,16 @@ pub(crate) fn to_chat_request(body: &Value, work_model: &str) -> Result<ChatRequ
     })
 }
 
-async fn chat(State(core): State<Arc<Core>>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+async fn chat(
+    State(core): State<Arc<Core>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
     if !authorized(&core, &headers) {
-        return error(StatusCode::UNAUTHORIZED, "missing or wrong Orbit gateway token");
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "missing or wrong Orbit gateway token",
+        );
     }
     let cfg = core.config.snapshot();
     let req = match to_chat_request(&body, &cfg.models.work.model) {
@@ -193,15 +249,26 @@ async fn chat(State(core): State<Arc<Core>>, headers: HeaderMap, Json(body): Jso
         Ok(v) => v,
         Err(e) => return error(StatusCode::BAD_REQUEST, e.to_string()),
     };
-    let out = match core.router.invoke(IntentCtx::system(), "llm.chat", input).await {
+    let out = match core
+        .router
+        .invoke(IntentCtx::system(), "llm.chat", input)
+        .await
+    {
         Ok(v) => v,
         Err(e) => {
-            let status = if e.code == orbit_core::ErrorCode::Unavailable { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_GATEWAY };
+            let status = if e.code == orbit_core::ErrorCode::Unavailable {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
             return error(status, e.message);
         }
     };
     let r: ChatResponse = serde_json::from_value(out).unwrap_or_default();
-    let id = format!("chatcmpl-{}", &uuid::Uuid::new_v4().simple().to_string()[..20]);
+    let id = format!(
+        "chatcmpl-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..20]
+    );
     let created = orbit_core::now_ms() / 1000;
     let model = body["model"].as_str().unwrap_or(&r.model).to_string();
     let usage = json!({
@@ -219,7 +286,11 @@ async fn chat(State(core): State<Arc<Core>>, headers: HeaderMap, Json(body): Jso
             }
             format!("data: {c}\n\n")
         };
-        let mut sse = chunk(json!({ "role": "assistant", "content": r.content }), Value::Null, None);
+        let mut sse = chunk(
+            json!({ "role": "assistant", "content": r.content }),
+            Value::Null,
+            None,
+        );
         sse += &chunk(json!({}), json!("stop"), None);
         if body["stream_options"]["include_usage"].as_bool() == Some(true) {
             let mut c = json!({ "id": id, "object": "chat.completion.chunk", "created": created, "model": model, "choices": [] });
@@ -227,7 +298,14 @@ async fn chat(State(core): State<Arc<Core>>, headers: HeaderMap, Json(body): Jso
             sse += &format!("data: {c}\n\n");
         }
         sse += "data: [DONE]\n\n";
-        return ([("content-type", "text/event-stream"), ("cache-control", "no-cache")], sse).into_response();
+        return (
+            [
+                ("content-type", "text/event-stream"),
+                ("cache-control", "no-cache"),
+            ],
+            sse,
+        )
+            .into_response();
     }
     Json(json!({
         "id": id, "object": "chat.completion", "created": created, "model": model,
@@ -237,17 +315,30 @@ async fn chat(State(core): State<Arc<Core>>, headers: HeaderMap, Json(body): Jso
     .into_response()
 }
 
-async fn embeddings(State(core): State<Arc<Core>>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+async fn embeddings(
+    State(core): State<Arc<Core>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
     if !authorized(&core, &headers) {
-        return error(StatusCode::UNAUTHORIZED, "missing or wrong Orbit gateway token");
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "missing or wrong Orbit gateway token",
+        );
     }
     let texts: Vec<String> = match &body["input"] {
         Value::String(s) => vec![s.clone()],
-        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect(),
         _ => vec![],
     };
     if texts.is_empty() {
-        return error(StatusCode::BAD_REQUEST, "input must be a string or an array of strings");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "input must be a string or an array of strings",
+        );
     }
     let kind = match body["input_type"].as_str().unwrap_or("document") {
         "query" | "search_query" => "query",
@@ -257,10 +348,18 @@ async fn embeddings(State(core): State<Arc<Core>>, headers: HeaderMap, Json(body
     let mut data = vec![];
     for batch in texts.chunks(orbit_core::EMBED_MAX_TEXTS) {
         let input = json!({ "texts": batch, "kind": kind });
-        let out = match core.router.invoke(IntentCtx::system(), "llm.embed", input).await {
+        let out = match core
+            .router
+            .invoke(IntentCtx::system(), "llm.embed", input)
+            .await
+        {
             Ok(v) => v,
             Err(e) => {
-                let status = if e.code == orbit_core::ErrorCode::Unavailable { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::BAD_GATEWAY };
+                let status = if e.code == orbit_core::ErrorCode::Unavailable {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    StatusCode::BAD_GATEWAY
+                };
                 return error(status, e.message);
             }
         };
@@ -297,11 +396,22 @@ mod tests {
         assert_eq!(r.images, vec!["data:image/png;base64,AAAA"]);
         assert_eq!(r.json_schema, Some(json!({"type": "object"})));
         assert_eq!(r.max_tokens, Some(100));
-        let q = to_chat_request(&json!({"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]}), "w").unwrap();
+        let q = to_chat_request(
+            &json!({"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]}),
+            "w",
+        )
+        .unwrap();
         assert_eq!(q.tier, Some(Tier::Quick));
         assert!(q.json_schema.is_none());
-        let w = to_chat_request(&json!({"model": "w", "messages": [{"role": "developer", "content": "x"}]}), "w").unwrap();
-        assert_eq!((w.tier, w.messages[0].role.as_str()), (Some(Tier::Work), "system"));
+        let w = to_chat_request(
+            &json!({"model": "w", "messages": [{"role": "developer", "content": "x"}]}),
+            "w",
+        )
+        .unwrap();
+        assert_eq!(
+            (w.tier, w.messages[0].role.as_str()),
+            (Some(Tier::Work), "system")
+        );
         assert!(to_chat_request(&json!({"messages": []}), "").is_err());
     }
 

@@ -42,7 +42,12 @@ pub(crate) fn json_to_scalar(v: &Json) -> ScalarValue {
 }
 
 /// Materialize a value (as returned by `get`/`get_all`) to JSON.
-pub(crate) fn value_to_json<R: ReadDoc>(doc: &R, value: &Value<'_>, id: &ObjId, heads: Option<&[ChangeHash]>) -> Json {
+pub(crate) fn value_to_json<R: ReadDoc>(
+    doc: &R,
+    value: &Value<'_>,
+    id: &ObjId,
+    heads: Option<&[ChangeHash]>,
+) -> Json {
     match value {
         Value::Object(_) => obj_to_json(doc, id, heads),
         Value::Scalar(s) => scalar_to_json(s),
@@ -104,7 +109,9 @@ pub(crate) fn root_json<R: ReadDoc>(doc: &R, heads: Option<&[ChangeHash]>) -> Js
 fn prop_for<R: ReadDoc>(doc: &R, obj: &ObjId, seg: &str) -> Result<Prop, OrbitError> {
     match doc.object_type(obj) {
         Ok(ObjType::List) => {
-            let i: usize = seg.parse().map_err(|_| OrbitError::invalid(format!("list index expected, got {seg:?}")))?;
+            let i: usize = seg
+                .parse()
+                .map_err(|_| OrbitError::invalid(format!("list index expected, got {seg:?}")))?;
             if i >= doc.length(obj) {
                 return Err(OrbitError::invalid(format!("list index {i} out of range")));
             }
@@ -116,7 +123,10 @@ fn prop_for<R: ReadDoc>(doc: &R, obj: &ObjId, seg: &str) -> Result<Prop, OrbitEr
 }
 
 /// Apply one edit op inside a transaction.
-pub(crate) fn apply_op<T: Transactable + ReadDoc>(tx: &mut T, op: &EditOp) -> Result<(), OrbitError> {
+pub(crate) fn apply_op<T: Transactable + ReadDoc>(
+    tx: &mut T,
+    op: &EditOp,
+) -> Result<(), OrbitError> {
     let am = |e: automerge::AutomergeError| OrbitError::internal(format!("automerge: {e}"));
     match op {
         EditOp::Set { path, value } => {
@@ -149,13 +159,17 @@ pub(crate) fn apply_op<T: Transactable + ReadDoc>(tx: &mut T, op: &EditOp) -> Re
             };
             let mut obj = ROOT;
             for seg in parents {
-                let Ok(prop) = prop_for(tx, &obj, seg) else { return Ok(()) };
+                let Ok(prop) = prop_for(tx, &obj, seg) else {
+                    return Ok(());
+                };
                 match tx.get(&obj, prop).map_err(am)? {
                     Some((Value::Object(_), id)) => obj = id,
                     _ => return Ok(()),
                 }
             }
-            let Ok(prop) = prop_for(tx, &obj, last) else { return Ok(()) };
+            let Ok(prop) = prop_for(tx, &obj, last) else {
+                return Ok(());
+            };
             if tx.get(&obj, prop.clone()).map_err(am)?.is_some() {
                 tx.delete(&obj, prop).map_err(am)?;
             }
@@ -167,7 +181,9 @@ pub(crate) fn apply_op<T: Transactable + ReadDoc>(tx: &mut T, op: &EditOp) -> Re
 /// Like `prop_for` but allows appending to a list at index == len.
 fn prop_for_set<R: ReadDoc>(doc: &R, obj: &ObjId, seg: &str) -> Result<Prop, OrbitError> {
     if let Ok(ObjType::List) = doc.object_type(obj) {
-        let i: usize = seg.parse().map_err(|_| OrbitError::invalid(format!("list index expected, got {seg:?}")))?;
+        let i: usize = seg
+            .parse()
+            .map_err(|_| OrbitError::invalid(format!("list index expected, got {seg:?}")))?;
         if i > doc.length(obj) {
             return Err(OrbitError::invalid(format!("list index {i} out of range")));
         }
@@ -179,7 +195,12 @@ fn prop_for_set<R: ReadDoc>(doc: &R, obj: &ObjId, seg: &str) -> Result<Prop, Orb
 /// Write `value` at `obj[prop]`, structurally: an object merges into an existing,
 /// unconflicted map field by field (only differing leaves are written). A key with
 /// concurrent values is always overwritten so the write supersedes all candidates.
-fn set_value<T: Transactable + ReadDoc>(tx: &mut T, obj: &ObjId, prop: Prop, value: &Json) -> Result<(), automerge::AutomergeError> {
+fn set_value<T: Transactable + ReadDoc>(
+    tx: &mut T,
+    obj: &ObjId,
+    prop: Prop,
+    value: &Json,
+) -> Result<(), automerge::AutomergeError> {
     // Appending to a list.
     if let Prop::Seq(i) = prop {
         if i == tx.length(obj) {
@@ -187,7 +208,11 @@ fn set_value<T: Transactable + ReadDoc>(tx: &mut T, obj: &ObjId, prop: Prop, val
         }
     }
     let all = tx.get_all(obj, prop.clone())?;
-    let single = if all.len() == 1 { all.into_iter().next() } else { None };
+    let single = if all.len() == 1 {
+        all.into_iter().next()
+    } else {
+        None
+    };
     match value {
         Json::Object(m) => {
             if let Some((Value::Object(ObjType::Map), id)) = &single {
@@ -216,7 +241,11 @@ fn set_value<T: Transactable + ReadDoc>(tx: &mut T, obj: &ObjId, prop: Prop, val
     }
 }
 
-fn update_map<T: Transactable + ReadDoc>(tx: &mut T, id: &ObjId, m: &Map<String, Json>) -> Result<(), automerge::AutomergeError> {
+fn update_map<T: Transactable + ReadDoc>(
+    tx: &mut T,
+    id: &ObjId,
+    m: &Map<String, Json>,
+) -> Result<(), automerge::AutomergeError> {
     let stale: Vec<String> = tx.keys(id).filter(|k| !m.contains_key(k)).collect();
     for k in stale {
         tx.delete(id, k.as_str())?;
@@ -227,7 +256,11 @@ fn update_map<T: Transactable + ReadDoc>(tx: &mut T, id: &ObjId, m: &Map<String,
     Ok(())
 }
 
-fn fill_map<T: Transactable>(tx: &mut T, id: &ObjId, m: &Map<String, Json>) -> Result<(), automerge::AutomergeError> {
+fn fill_map<T: Transactable>(
+    tx: &mut T,
+    id: &ObjId,
+    m: &Map<String, Json>,
+) -> Result<(), automerge::AutomergeError> {
     for (k, v) in m {
         match v {
             Json::Object(inner) => {
@@ -244,14 +277,23 @@ fn fill_map<T: Transactable>(tx: &mut T, id: &ObjId, m: &Map<String, Json>) -> R
     Ok(())
 }
 
-fn fill_list<T: Transactable>(tx: &mut T, id: &ObjId, a: &[Json]) -> Result<(), automerge::AutomergeError> {
+fn fill_list<T: Transactable>(
+    tx: &mut T,
+    id: &ObjId,
+    a: &[Json],
+) -> Result<(), automerge::AutomergeError> {
     for (i, v) in a.iter().enumerate() {
         insert_value(tx, id, i, v)?;
     }
     Ok(())
 }
 
-fn insert_value<T: Transactable>(tx: &mut T, id: &ObjId, i: usize, v: &Json) -> Result<(), automerge::AutomergeError> {
+fn insert_value<T: Transactable>(
+    tx: &mut T,
+    id: &ObjId,
+    i: usize,
+    v: &Json,
+) -> Result<(), automerge::AutomergeError> {
     match v {
         Json::Object(inner) => {
             let child = tx.insert_object(id, i, ObjType::Map)?;
@@ -291,7 +333,9 @@ fn scan<R: ReadDoc>(doc: &R, obj: &ObjId, path: &mut Vec<String>, out: &mut Vec<
             Prop::Map(k) => k.clone(),
             Prop::Seq(i) => i.to_string(),
         };
-        let Ok(all) = doc.get_all(obj, prop.clone()) else { continue };
+        let Ok(all) = doc.get_all(obj, prop.clone()) else {
+            continue;
+        };
         path.push(seg);
         if all.len() > 1 {
             let winner = match doc.get(obj, prop.clone()) {
@@ -308,7 +352,11 @@ fn scan<R: ReadDoc>(doc: &R, obj: &ObjId, path: &mut Vec<String>, out: &mut Vec<
                     (value_to_json(doc, v, id, None), actor)
                 })
                 .collect();
-            out.push(RawConflict { path: path.clone(), winner, candidates });
+            out.push(RawConflict {
+                path: path.clone(),
+                winner,
+                candidates,
+            });
         }
         if let Ok(Some((Value::Object(_), id))) = doc.get(obj, prop) {
             scan(doc, &id, path, out);
