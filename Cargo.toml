@@ -50,6 +50,14 @@ rcgen = "0.13"
 clap = { version = "4", features = ["derive", "env"] }
 url = "2"
 
+# Full debug info on macOS keeps every codegen unit's .o in target/ (split-debuginfo
+# "unpacked"), which grows into tens of GB. Line tables keep file:line backtraces.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 strip = true
